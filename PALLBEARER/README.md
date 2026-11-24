@@ -45,9 +45,9 @@ bass read as *played* is not the string model, it is the decision about which st
 | `pallbearer.html` | The test bed. Self-contained — carries a verbatim copy of NM + core. |
 | `pallbearer_sync.js` | Writes that copy. `--check` verifies it and exits 1 on drift. |
 | `pallbearer-juce/` | The plugin: CMake, `Parameters.h`, processor, editor. First build happens on CI. |
-| `pallbearer_test.js` | The harness. **188 checks, 22 sections.** |
+| `pallbearer_test.js` | The harness. **<!--c:pallbearer.pallbearer_test-->221<!--/c--> checks.** |
 | `tests/parity_emit.js` · `tests/core_parity.cpp` | The parity gate. **<!--c:pallbearer.parity-->14,275<!--/c--> checks, bit-exact.** |
-| `tests/pallbearer_plugin_test.js` | **38 checks** that the DAW parameter list matches the core. |
+| `tests/pallbearer_plugin_test.js` | **<!--c:pallbearer.pallbearer_plugin_test-->47<!--/c--> checks** that the DAW parameter list matches the core. |
 | `tests/pallbearer_regression.js` | **<!--c:pallbearer.baselines-->22<!--/c--> byte-stable baselines:** eleven phrases, and a twin of each with drive at 0. |
 | `tests/pallbearer_fuzz.js` | **94,241 hostile cases.** |
 | `tests/pallbearer_cpu.js` | Cost gate. Ratios, minimum-of-seven, 50% tolerance. |

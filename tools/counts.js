@@ -342,6 +342,13 @@ function values(c) {
     v[name + '.assertions'] = comma(p.assertions);
     if (p.baselines != null) v[name + '.baselines'] = String(p.baselines);
     v[name + '.harnesses'] = String(p.harnessCount);
+    /* one key per harness, e.g. pallbearer.pallbearer_test. Added 2026-11-23
+       after PALLBEARER/README.md's file table sat at 188 and 38 for a week
+       while this file already said 221 and 47: the per-harness numbers were
+       measured here and typed there. */
+    Object.keys(p.harnesses || {}).forEach(function (h) {
+      v[name + '.' + h] = comma(p.harnesses[h].value);
+    });
     /* the suite total EXCLUDES parity on purpose. "534 assertions plus 14
        baselines" is a claim about the harnesses; folding 22,861 parity checks
        into it would make one big number that answers no question anybody
@@ -376,7 +383,7 @@ var DOCS = [
   'PALLBEARER/README.md'
 ];
 
-var SPAN = /<!--c:([a-z.]+)-->([\s\S]*?)<!--\/c-->/g;
+var SPAN = /<!--c:([a-z._]+)-->([\s\S]*?)<!--\/c-->/g;
 
 /* Where markers are ALLOWED to live. A span in a file this script does not
    manage is the worst possible outcome: it looks generated, so nobody checks
@@ -465,7 +472,9 @@ try {
   var r = rewrite(counts);
 
   if (LIST) {
-    Object.keys(r.values).sort().forEach(function (k) { console.log(k.padEnd(22) + r.values[k]); });
+    var keys = Object.keys(r.values).sort();
+    var w = keys.reduce(function (m, k) { return Math.max(m, k.length); }, 0) + 2;
+    keys.forEach(function (k) { console.log(k.padEnd(w) + r.values[k]); });
     process.exit(0);
   }
 

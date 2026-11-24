@@ -54,6 +54,7 @@ way a slow harness's does. Only a run in the whole CLAUDE folder refreshes it.
 | `<project>.harnesses` | how many asserting harnesses there are |
 | `<project>.suite` | assertions + baselines, **excluding** parity |
 | `<project>.measured` | when that project's figures last changed |
+| `<project>.<harness>` | one harness's own count, e.g. `pallbearer.pallbearer_test` (names as in `counts.json`) |
 | `estate.parity`, `estate.assertions`, `estate.baselines` | all three, summed |
 | `measured` | the oldest project date — "nothing here is staler than" |
 
@@ -91,7 +92,7 @@ worst available outcome: it looks generated, so nobody checks it, and nothing
 updates it. This file caused it within minutes of the guard being written,
 because documentation for a generator is exactly the place someone puts a
 realistic-looking example. The examples above therefore use an uppercase
-`PROJECT`, which the key pattern `[a-z.]+` cannot match, so they are inert by
+`PROJECT`, which the key pattern `[a-z._]+` cannot match, so they are inert by
 construction rather than by anyone remembering.
 
 ### Two harnesses are cached
