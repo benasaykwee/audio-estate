@@ -90,7 +90,8 @@ numeric drift anywhere in the core fails the gate. Rewrite deliberately with
 
 - **Phase 1 — browser corpse: done** (necromath core).
 - **Phase 2 — JUCE port: core + parity done** (v0.4, 146-param layout); plugin
-  scaffold awaits its first CI build.
+  builds in CI and is installed on Ben's Mac, where the AU passes
+  `auval -v aufx Atps Basy` (checked 2026-12-05). Not yet heard in a host.
 - **Phase 3 — done**: variable slopes ✓, bandpass + tilt ✓, M/S + L/R
   placement ✓, A/B ✓, solo ✓, undo ✓, factory reports ✓, share-URL ✓,
   **dynamic EQ ✓** — the envelope-follower work that opens the door to the

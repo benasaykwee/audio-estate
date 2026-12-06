@@ -276,7 +276,11 @@ recorded, and it is not a step in `.github/workflows/pallbearer.yml` at all.
 
 ## Still in the ground
 
-- **The plugin has been COMPILED but never BUILT.** Both translation units compile to
+- **The plugin is BUILT and installed, and nobody has heard it yet (corrected 2026-12-05).**
+  The `macos-15` CI job builds the `.component`, and on 2026-12-05 it was also built on
+  Ben's Mac, installed as AU and VST3, and passed `auval -v aumu Pbrr Basy`. What is still
+  missing is a person playing it in a host. The older note follows for the record of what
+  the sandbox could and could not prove. Both translation units compile to
   object code against JUCE 7.0.12 — the version CI pins — via `tools/compile_check.sh`.
   That rules out the whole class of first-build failure (missing includes, wrong
   signatures, API drift). What it does **not** do is produce a loadable plugin: Audio
