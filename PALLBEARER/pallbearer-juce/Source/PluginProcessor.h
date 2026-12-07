@@ -50,8 +50,8 @@ public:
     void setStateInformation(const void*, int) override;
 
     /* THE ATTACK LAYER. The recorded transient behind the hybrid and sampled
-       paths. This is the seam a loader calls (an editor button, a drop); the
-       plugin has no loader of its own yet, see README "Still in the ground".
+       paths. This is the seam a loader calls; since 2026-12-06 the plugin has
+       one, loadAttackLayerFile below, behind the editor's button and its drop.
        Data is mono, at its own rate `sr`, recorded at MIDI note `root`, the
        same three things the browser instrument posts to its worklet. An
        empty vector clears the layer. Message thread only. Returns false and
@@ -60,6 +60,31 @@ public:
     bool hasAttackLayer() const;
     /* a copy, made outside the lock: for tests and for an editor to draw */
     void copyAttackLayer(std::vector<double>& data, double& sr, double& root) const;
+    /* how long the loaded layer is and what note it was recorded at; false
+       when there is none. Cheap: it copies no samples. */
+    bool attackLayerInfo(double& seconds, double& root) const;
+
+    /* THE LOADER (2026-12-06). Reads an audio file, sums it to mono, trims it
+       to the attack and detects its root exactly as the browser instrument
+       does (LayerLoader.h), then hands the result to setAttackLayer. Message
+       thread only. On any failure the layer already loaded is left alone and
+       `message` says why, in words fit to show the player. */
+    struct LayerLoad {
+        bool ok = false;
+        juce::String message;
+        double seconds = 0.0;
+        int root = 33;
+        bool confident = false;
+    };
+    LayerLoad loadAttackLayerFile(const juce::File& file);
+    /* the file types the loader can read on this machine, for a file chooser */
+    static juce::String layerFileWildcard();
+    /* An attack is over in well under a second. A file longer than this is
+       read only this far, so a dropped album cannot stall the host. */
+    static constexpr double kMaxLayerFileSeconds = 120.0;
+    /* Rises every time the layer changes (a load, a clear, a session reopen),
+       so an open editor can notice without holding anything. */
+    std::atomic<int> layerSerial{ 0 };
 
     /* Bounds a stored layer must meet before it is played or restored. The
        browser trims to 0.6 s of attack; ten seconds at the highest rate a

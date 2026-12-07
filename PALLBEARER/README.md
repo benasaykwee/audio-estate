@@ -287,16 +287,23 @@ recorded, and it is not a step in `.github/workflows/pallbearer.yml` at all.
   Unit is a macOS format requiring Apple frameworks, and this sandbox is Linux aarch64.
   The `.component` comes from the `macos-15` job in `.github/workflows/pallbearer.yml`,
   and only a host proves it actually runs.
-- **The plugin has no way to LOAD an attack layer.** As of 2026-11-22 a layer survives a
-  session save (the samples themselves go into the state, version 2, never a file path),
-  and `setAttackLayer()` on the processor is the seam a loader calls. Nothing calls it yet:
-  the editor has no file button, so in the plugin the hybrid and sampled paths are only
-  reachable from a session saved by a build that had one. The browser instrument loads
-  layers by drag and drop. Proof of the save half: `tests/state_roundtrip.cpp`, built with
-  `-DPALLBEARER_TESTS=ON` (instructions in its header), round-trips a layer through the
-  real `PluginProcessor.cpp` and renders the reopened patch bit-identical to the saved one.
-  It needs JUCE, so it runs in the macOS job of `.github/workflows/pallbearer.yml`, in a
-  build directory of its own beside the plugin build, and a failing check fails that job.
+- **The plugin can load an attack layer, and nobody has played one through it yet.**
+  Since 2026-12-06 the editor has a strip under the neck: **Load attack layer...**, a
+  **Clear** button, and a line saying what is loaded. A file can also be dropped anywhere
+  on the plugin window. The file is trimmed to its attack and its root note is found from
+  the audio, by `Source/LayerLoader.h`, which is a line for line port of the browser's
+  `trimToAttack` and the core's `estimateF0`: the same file becomes the same layer in both.
+  If Attack Layer Level is at zero when a file loads, it is raised to 0.8, as the browser
+  does. A file that is silent, too short, missing or not audio is refused with a sentence
+  for the player, and the layer already loaded is left alone. Proof: `tests/state_roundtrip.cpp`,
+  built with `-DPALLBEARER_TESTS=ON` (instructions in its header), holds the trim and the
+  pitch to the numbers the browser's own code produced for the same signals, loads real
+  WAV files through the call the button makes, and still round-trips a layer through a
+  session save bit-identical. It needs JUCE, so it runs in the macOS job of
+  `.github/workflows/pallbearer.yml`. What is NOT proven: the window was seen once in the
+  standalone build with nothing loaded; the file dialog, the drop, and the sound of a real
+  bass recording in a DAW are untested by ear or hand. The loader reads what JUCE's basic
+  formats read (WAV, AIFF, FLAC, Ogg, and MP3 or AAC through CoreAudio on a Mac).
   The JS job still runs the text-level half in `tests/pallbearer_plugin_test.js`.
   **That wiring was written on 2026-11-23 and has not yet run on a runner**: it was
   validated by running the same three steps on a Mac, which is not the same thing.
