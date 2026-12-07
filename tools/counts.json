@@ -107,7 +107,7 @@
     "pallbearer": {
       "harnesses": {
         "pallbearer_test": {
-          "value": 235,
+          "value": 240,
           "measured": "2026-12-07"
         },
         "pallbearer_plugin_test": {
@@ -121,7 +121,7 @@
       },
       "parity": 14275,
       "baselines": 22,
-      "assertions": 307,
+      "assertions": 312,
       "harnessCount": 3,
       "measured": "2026-12-07"
     },
@@ -136,8 +136,8 @@
           "measured": "2026-11-23"
         },
         "pallbearer_link": {
-          "value": 18,
-          "measured": "2026-11-23"
+          "value": 22,
+          "measured": "2026-12-07"
         },
         "necrophone_pack": {
           "value": 38,
@@ -158,14 +158,14 @@
       },
       "parity": null,
       "baselines": null,
-      "assertions": 318,
+      "assertions": 322,
       "harnessCount": 7,
-      "measured": "2026-11-23"
+      "measured": "2026-12-07"
     }
   },
   "estate": {
     "parity": 109222,
-    "assertions": 2034,
+    "assertions": 2043,
     "baselines": 78
   }
 }

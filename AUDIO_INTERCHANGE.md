@@ -45,7 +45,7 @@ emits, and never compare vectors across versions; see §9.3.*
 | RIGOR | **shared** | **shared** | yes | **<!--c:rigor.parity-->62,642<!--/c-->** |
 | CASKET | **shared** | **shared** | yes | **<!--c:casket.parity-->23,013<!--/c-->** |
 | PALLBEARER | **shared** | — *(no dynamics stage, deliberately)* | yes | **<!--c:pallbearer.parity-->14,275<!--/c-->** |
-| CORONER | **shared** | none *(measures dynamics, does not impose them)* | **no** | none *(harness only: <!--c:coroner.assertions-->318<!--/c--> checks across <!--c:coroner.harnesses-->7<!--/c--> files)* |
+| CORONER | **shared** | none *(measures dynamics, does not impose them)* | **no** | none *(harness only: <!--c:coroner.assertions-->322<!--/c--> checks across <!--c:coroner.harnesses-->7<!--/c--> files)* |
 
 *CORONER's row is the only one with no twin and no parity figure, and that is a
 statement of fact rather than a gap to be tidied away. A parity gate proves two
