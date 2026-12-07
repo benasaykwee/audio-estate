@@ -378,6 +378,72 @@ ok('a known enum is kept', PB.sanitize({ style: 'slap' }).style === 'slap');
 ok('null patch yields defaults', JSON.stringify(PB.sanitize(null)) === JSON.stringify(def));
 ok('junk keys are ignored', PB.sanitize({ notAParam: 5 }).notAParam === undefined);
 
+/* sanitizeReport: the same importer, saying what it did (CORONER_SEAM 3.4).
+   The first law is that it can never disagree with sanitize(), so that is
+   asked of hostile patches by the hundred, not of three chosen ones. */
+var cleanRep = PB.sanitizeReport(def);
+ok('report: the defaults come back clean', cleanRep.clean === true && cleanRep.unknown.length === 0 &&
+   cleanRep.clamped.length === 0 && cleanRep.badEnum.length === 0 && cleanRep.notNumber.length === 0);
+ok('report: its patch IS the sanitized patch', JSON.stringify(cleanRep.patch) === JSON.stringify(PB.sanitize(def)));
+var rep = PB.sanitizeReport({ decay: 14, pickupPos: 0.3, style: 'kazoo', damping: 'loud', level: 0, capo: -12, drive: '0.5' });
+ok('report: names the parameter it has never heard of', rep.unknown.length === 1 && rep.unknown[0] === 'pickupPos');
+ok('report: says what it clamped, from what, to what',
+   rep.clamped.length === 1 && rep.clamped[0].id === 'decay' && rep.clamped[0].from === 14 &&
+   rep.clamped[0].to === PB.PARAM_BY_ID.decay.max && rep.patch.decay === rep.clamped[0].to,
+   'decay ' + (rep.clamped[0] && rep.clamped[0].from) + ' to ' + (rep.clamped[0] && rep.clamped[0].to));
+ok('report: says which choice was not on the list, and what was used',
+   rep.badEnum.length === 1 && rep.badEnum[0].id === 'style' && rep.badEnum[0].value === 'kazoo' &&
+   rep.badEnum[0].used === def.style);
+ok('report: says which value was not a number, and what was used',
+   rep.notNumber.length === 1 && rep.notNumber[0].id === 'damping' && rep.notNumber[0].value === 'loud' &&
+   rep.notNumber[0].used === def.damping);
+ok('report: a legal zero, a legal negative and a string number are NOT reported', rep.clean === false &&
+   !rep.clamped.some(function (c) { return c.id === 'level' || c.id === 'capo' || c.id === 'drive'; }) &&
+   rep.patch.level === 0 && rep.patch.capo === -12 && rep.patch.drive === 0.5);
+ok('report: a value exactly on the limit is not called clamped',
+   PB.sanitizeReport({ decay: PB.PARAM_BY_ID.decay.max }).clean && PB.sanitizeReport({ decay: PB.PARAM_BY_ID.decay.min }).clean);
+ok('report: a missing or null parameter is a request for the default, not a fault',
+   PB.sanitizeReport({ decay: null, damping: undefined }).clean);
+ok('report: null, a number and a string all yield defaults and a clean report',
+   [null, undefined, 7, 'patch'].every(function (x) {
+     var r = PB.sanitizeReport(x);
+     return r.clean && JSON.stringify(r.patch) === JSON.stringify(def);
+   }));
+var protoPatch = Object.create({ inherited: 1 }); protoPatch.decay = 3;
+ok('report: inherited keys are not reported as unknown', PB.sanitizeReport(protoPatch).clean);
+(function () {
+  var rng = new PB.Rng(20261207), junk = [NaN, Infinity, -Infinity, 'loud', '', '3.5', true, false, [], {}, 1e9, -1e9, 0, null, undefined];
+  var agree = true, counted = true, n = 0;
+  for (var t = 0; t < 400; t++) {
+    var patch = {};
+    PB.PARAMS.forEach(function (p) {
+      var roll = rng.next();
+      if (roll < 0.3) return;
+      if (roll < 0.6) patch[p.id] = junk[Math.floor(rng.next() * junk.length)];
+      else if (p.type === 'enum') patch[p.id] = rng.next() < 0.5 ? p.options[Math.floor(rng.next() * p.options.length)] : 'kazoo';
+      else patch[p.id] = p.min + (rng.next() * 3 - 1) * (p.max - p.min);
+    });
+    if (rng.next() < 0.5) patch['stranger' + t] = 1;
+    var rr = PB.sanitizeReport(patch), plain = PB.sanitize(patch);
+    if (JSON.stringify(rr.patch) !== JSON.stringify(plain)) agree = false;
+    /* every reported parameter really did change or fall back, and every
+       unreported one really was taken as given */
+    PB.PARAMS.forEach(function (p) {
+      var v = patch[p.id];
+      if (v === undefined || v === null) return;
+      var named = rr.clamped.concat(rr.badEnum, rr.notNumber).some(function (e) { return e.id === p.id; });
+      var taken = p.type === 'enum' ? plain[p.id] === v : (isFinite(Number(v)) && plain[p.id] === Number(v));
+      if (named === taken) counted = false;
+    });
+    n++;
+  }
+  ok('report: agrees with sanitize() on ' + n + ' hostile patches', agree);
+  ok('report: names every value it changed, and no value it kept', counted);
+})();
+var before = JSON.stringify(PB.sanitize({ decay: 14, style: 'kazoo', pickupPos: 1 }));
+PB.sanitizeReport({ decay: 14, style: 'kazoo', pickupPos: 1 });
+ok('report: asking for one changes nothing about sanitize()', JSON.stringify(PB.sanitize({ decay: 14, style: 'kazoo', pickupPos: 1 })) === before);
+
 var cSet = new PB.PallbearerCore(SR);
 ok('setParam refuses an unknown id', cSet.setParam('nope', 1) === false);
 ok('setParam refuses a bad enum', cSet.setParam('style', 'kazoo') === false);

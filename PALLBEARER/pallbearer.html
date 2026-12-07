@@ -503,6 +503,46 @@ var PB = (function () {
     return o;
   }
 
+  /* sanitizeReport: sanitize, and say what it did. (CORONER_SEAM 3.4 item 1,
+     and 7.4 item 3.)
+
+     sanitize() is silent on purpose: whatever arrives, a playable patch
+     leaves. That is right for the audio and wrong for anyone trying to find
+     out why a patch computed somewhere else does not sound the way it was
+     computed. This is the same importer with its mouth open. `patch` is
+     exactly what sanitize() returns, by calling it, so the two can never
+     disagree, and sanitize() itself is untouched.
+
+       unknown    keys the patch carried that are not parameters here
+       clamped    numbers pulled back into range   { id, from, to }
+       badEnum    choices that are not on the list { id, value, used }
+       notNumber  values that are not a finite number, replaced by the
+                  default                           { id, value, used }
+
+     A key that is missing, null or undefined is not reported: leaving a
+     parameter out is how a patch asks for the default. `clean` is true when
+     all four lists are empty. */
+  function sanitizeReport(patch) {
+    var r = { patch: sanitize(patch), unknown: [], clamped: [], badEnum: [], notNumber: [], clean: true };
+    if (!patch || typeof patch !== 'object') return r;
+    for (var k in patch) {
+      if (Object.prototype.hasOwnProperty.call(patch, k) && !PARAM_BY_ID[k]) r.unknown.push(k);
+    }
+    for (var i = 0; i < PARAMS.length; i++) {
+      var p = PARAMS[i], v = patch[p.id];
+      if (v === undefined || v === null) continue;
+      if (p.type === 'enum') {
+        if (p.options.indexOf(v) < 0) r.badEnum.push({ id: p.id, value: v, used: r.patch[p.id] });
+      } else {
+        var n = Number(v);
+        if (!isFinite(n)) r.notNumber.push({ id: p.id, value: v, used: r.patch[p.id] });
+        else if (n < p.min || n > p.max) r.clamped.push({ id: p.id, from: n, to: r.patch[p.id] });
+      }
+    }
+    r.clean = !(r.unknown.length || r.clamped.length || r.badEnum.length || r.notNumber.length);
+    return r;
+  }
+
   // ------------------------------------------------------------------
   // 3. PURE HELPERS — the testable surface
   // ------------------------------------------------------------------
@@ -1531,6 +1571,7 @@ var PB = (function () {
     Rng: Rng,
     defaults: defaults,
     sanitize: sanitize,
+    sanitizeReport: sanitizeReport,
     seedFor: seedFor,
     midiToFreq: midiToFreq,
     fretPositions: fretPositions,
