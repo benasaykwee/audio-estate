@@ -231,6 +231,38 @@ var PB = (function () {
     return r;
   }
 
+  /* describeReport: a sanitizeReport, said in one plain sentence, for the
+     status line. Returns '' for a clean report. PLAIN TEXT, never markup:
+     the values come from outside (a shared link), so whoever shows this
+     must escape it. Each list names at most four items and each value is
+     cut at 24 characters, so a hostile patch cannot flood the page. */
+  function describeReport(rep) {
+    if (!rep || rep.clean) return '';
+    function show(v) {
+      var t;
+      try { t = typeof v === 'string' ? '"' + v + '"' : (typeof v === 'number' ? String(v) : JSON.stringify(v)); }
+      catch (e) { t = '?'; }
+      if (t === undefined) t = String(v);
+      return t.length > 24 ? t.slice(0, 24) + '...' : t;
+    }
+    function list(items, each) {
+      var out = [];
+      for (var i = 0; i < items.length && i < 4; i++) out.push(each(items[i]));
+      if (items.length > 4) out.push('and ' + (items.length - 4) + ' more');
+      return out.join(', ');
+    }
+    var parts = [];
+    if (rep.clamped.length) parts.push('pulled into range: ' + list(rep.clamped, function (c) {
+      return c.id + ' ' + show(c.from) + ' to ' + show(c.to); }));
+    if (rep.badEnum.length) parts.push('not a choice here: ' + list(rep.badEnum, function (c) {
+      return c.id + ' ' + show(c.value) + ', used ' + show(c.used); }));
+    if (rep.notNumber.length) parts.push('not a number: ' + list(rep.notNumber, function (c) {
+      return c.id + ' ' + show(c.value) + ', used ' + show(c.used); }));
+    if (rep.unknown.length) parts.push('not a parameter, ignored: ' + list(rep.unknown, function (k) {
+      return show(String(k)).replace(/^"|"$/g, ''); }));
+    return parts.join('; ') + '.';
+  }
+
   // ------------------------------------------------------------------
   // 3. PURE HELPERS — the testable surface
   // ------------------------------------------------------------------
@@ -1260,6 +1292,7 @@ var PB = (function () {
     defaults: defaults,
     sanitize: sanitize,
     sanitizeReport: sanitizeReport,
+    describeReport: describeReport,
     seedFor: seedFor,
     midiToFreq: midiToFreq,
     fretPositions: fretPositions,

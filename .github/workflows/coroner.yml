@@ -28,7 +28,7 @@ name: CORONER
 #
 #     coroner_test.js           173 checks   RUNS
 #     tests/pluck_position.js    20 checks   RUNS
-#     tests/pallbearer_link.js   18 checks   RUNS (PALLBEARER is in this repo)
+#     tests/pallbearer_link.js   RUNS (PALLBEARER is in this repo)
 #     tests/necrophone_pack.js   38 checks   skipped — no necrophone.html
 #     tests/closed_loop.js       23 checks   skipped — no necrophone_core.js
 #     tests/param_contract.js    17 checks   skipped — no necrophone_core.js
@@ -80,7 +80,7 @@ jobs:
       - name: Pluck position (20 checks)
         run: node tests/pluck_position.js
 
-      - name: PALLBEARER link (18 checks)
+      - name: PALLBEARER link
         # PALLBEARER IS in this repository, so this one genuinely runs on CI.
         # It lifts PALLBEARER's real loadPatchFromHash and b64urlDecode out of
         # pallbearer.html and round-trips a live slip through them.

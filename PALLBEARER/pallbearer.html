@@ -543,6 +543,38 @@ var PB = (function () {
     return r;
   }
 
+  /* describeReport: a sanitizeReport, said in one plain sentence, for the
+     status line. Returns '' for a clean report. PLAIN TEXT, never markup:
+     the values come from outside (a shared link), so whoever shows this
+     must escape it. Each list names at most four items and each value is
+     cut at 24 characters, so a hostile patch cannot flood the page. */
+  function describeReport(rep) {
+    if (!rep || rep.clean) return '';
+    function show(v) {
+      var t;
+      try { t = typeof v === 'string' ? '"' + v + '"' : (typeof v === 'number' ? String(v) : JSON.stringify(v)); }
+      catch (e) { t = '?'; }
+      if (t === undefined) t = String(v);
+      return t.length > 24 ? t.slice(0, 24) + '...' : t;
+    }
+    function list(items, each) {
+      var out = [];
+      for (var i = 0; i < items.length && i < 4; i++) out.push(each(items[i]));
+      if (items.length > 4) out.push('and ' + (items.length - 4) + ' more');
+      return out.join(', ');
+    }
+    var parts = [];
+    if (rep.clamped.length) parts.push('pulled into range: ' + list(rep.clamped, function (c) {
+      return c.id + ' ' + show(c.from) + ' to ' + show(c.to); }));
+    if (rep.badEnum.length) parts.push('not a choice here: ' + list(rep.badEnum, function (c) {
+      return c.id + ' ' + show(c.value) + ', used ' + show(c.used); }));
+    if (rep.notNumber.length) parts.push('not a number: ' + list(rep.notNumber, function (c) {
+      return c.id + ' ' + show(c.value) + ', used ' + show(c.used); }));
+    if (rep.unknown.length) parts.push('not a parameter, ignored: ' + list(rep.unknown, function (k) {
+      return show(String(k)).replace(/^"|"$/g, ''); }));
+    return parts.join('; ') + '.';
+  }
+
   // ------------------------------------------------------------------
   // 3. PURE HELPERS — the testable surface
   // ------------------------------------------------------------------
@@ -1572,6 +1604,7 @@ var PB = (function () {
     defaults: defaults,
     sanitize: sanitize,
     sanitizeReport: sanitizeReport,
+    describeReport: describeReport,
     seedFor: seedFor,
     midiToFreq: midiToFreq,
     fretPositions: fretPositions,
@@ -1912,10 +1945,21 @@ if (typeof registerProcessor === 'function' && typeof AudioWorkletProcessor === 
           ', which this build does not know how to read. Ignored rather than guessed at.', true);
       return false;
     }
+    /* The link is the one door a stranger's values come through, so it is
+       the one place that says what it had to change (CORONER_SEAM 7.4 item
+       3). The patch that loads is exactly what it was before this line
+       existed; the report only reads. Its words come from outside, so they
+       are escaped before they reach say(), which writes markup. */
+    var told = PBm.describeReport(PBm.sanitizeReport(o.p));
     patch = PBm.sanitize(Object.assign(PBm.defaults(), o.p));
     if (node) node.port.postMessage({ type: 'patch', patch: patch });
     buildBoard(); syncWidgets();
-    say('Loaded a shared patch from the link.');
+    if (told) {
+      told = told.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      say('Loaded a shared patch from the link, and it was not clean. ' + told.charAt(0).toUpperCase() + told.slice(1), true);
+    } else {
+      say('Loaded a shared patch from the link.');
+    }
     return true;
   }
   function buildPresets() {

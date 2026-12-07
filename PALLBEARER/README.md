@@ -126,7 +126,7 @@ PALLBEARER is standalone but speaks to the rest of the estate.
 - **Out, as a patch** — *Export patch* writes `{instrument, version, patch}`. The patch
   is the flat sanitised parameter object, which is also the unit `setPatch` accepts.
 - **In** — `setAttackLayer({data, sr, root})` is the hybrid/sampled hook.
-- **In, with its mouth open:** `sanitizeReport(patch)` returns what `sanitize()` returns plus what it had to do to get there: keys it has never heard of, numbers it clamped, choices that were not on the list, values that were not numbers. `sanitize()` is unchanged. Nothing calls it yet; it is there for CORONER's report page.
+- **In, with its mouth open:** `sanitizeReport(patch)` returns what `sanitize()` returns plus what it had to do to get there: keys it has never heard of, numbers it clamped, choices that were not on the list, values that were not numbers. `sanitize()` is unchanged. The `#p=` link reader calls it and says on the status line what it changed (`describeReport`), seen once in a browser with a deliberately bad link. CORONER's link gate holds the other end: every slip it sends must come back clean.
 - **Shared** — consumes `shared/necromath.js` (NM). Does **not** yet use ND; it has no
   dynamics stage of its own, deliberately, because RIGOR and CASKET exist.
 
