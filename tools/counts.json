@@ -1,5 +1,5 @@
 {
-  "changed": "2026-11-23",
+  "changed": "2026-12-07",
   "projects": {
     "autopsy": {
       "harnesses": {
@@ -107,8 +107,8 @@
     "pallbearer": {
       "harnesses": {
         "pallbearer_test": {
-          "value": 221,
-          "measured": "2026-11-23"
+          "value": 235,
+          "measured": "2026-12-07"
         },
         "pallbearer_plugin_test": {
           "value": 47,
@@ -121,9 +121,9 @@
       },
       "parity": 14275,
       "baselines": 22,
-      "assertions": 293,
+      "assertions": 307,
       "harnessCount": 3,
-      "measured": "2026-11-23"
+      "measured": "2026-12-07"
     },
     "coroner": {
       "harnesses": {
@@ -165,7 +165,7 @@
   },
   "estate": {
     "parity": 109222,
-    "assertions": 2020,
+    "assertions": 2034,
     "baselines": 78
   }
 }

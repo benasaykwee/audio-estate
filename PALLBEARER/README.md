@@ -45,7 +45,7 @@ bass read as *played* is not the string model, it is the decision about which st
 | `pallbearer.html` | The test bed. Self-contained — carries a verbatim copy of NM + core. |
 | `pallbearer_sync.js` | Writes that copy. `--check` verifies it and exits 1 on drift. |
 | `pallbearer-juce/` | The plugin: CMake, `Parameters.h`, processor, editor. First build happens on CI. |
-| `pallbearer_test.js` | The harness. **<!--c:pallbearer.pallbearer_test-->221<!--/c--> checks.** |
+| `pallbearer_test.js` | The harness. **<!--c:pallbearer.pallbearer_test-->235<!--/c--> checks.** |
 | `tests/parity_emit.js` · `tests/core_parity.cpp` | The parity gate. **<!--c:pallbearer.parity-->14,275<!--/c--> checks, bit-exact.** |
 | `tests/pallbearer_plugin_test.js` | **<!--c:pallbearer.pallbearer_plugin_test-->47<!--/c--> checks** that the DAW parameter list matches the core. |
 | `tests/pallbearer_regression.js` | **<!--c:pallbearer.baselines-->22<!--/c--> byte-stable baselines:** eleven phrases, and a twin of each with drive at 0. |
@@ -126,6 +126,7 @@ PALLBEARER is standalone but speaks to the rest of the estate.
 - **Out, as a patch** — *Export patch* writes `{instrument, version, patch}`. The patch
   is the flat sanitised parameter object, which is also the unit `setPatch` accepts.
 - **In** — `setAttackLayer({data, sr, root})` is the hybrid/sampled hook.
+- **In, with its mouth open:** `sanitizeReport(patch)` returns what `sanitize()` returns plus what it had to do to get there: keys it has never heard of, numbers it clamped, choices that were not on the list, values that were not numbers. `sanitize()` is unchanged. Nothing calls it yet; it is there for CORONER's report page.
 - **Shared** — consumes `shared/necromath.js` (NM). Does **not** yet use ND; it has no
   dynamics stage of its own, deliberately, because RIGOR and CASKET exist.
 
