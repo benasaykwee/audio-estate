@@ -52,7 +52,7 @@ requires it to be correctly rounded, so the two already agree.
 
 Every project that makes sound holds its C++ twin bit-exact against its JavaScript.
 <!--c:estate.parity-->109,222<!--/c--> parity checks across the four gates,
-plus <!--c:estate.assertions-->2,034<!--/c--> assertions and
+plus <!--c:estate.assertions-->2,043<!--/c--> assertions and
 <!--c:estate.baselines-->78<!--/c--> byte-stable render baselines. The assertion
 total includes CORONER, which listens, has no twin yet, and so adds nothing to
 the other two.
