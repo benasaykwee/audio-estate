@@ -164,6 +164,46 @@ if (o && o.p) {
 }
 
 // ===================================================================
+sec("I-b. PALLBEARER's own importer has nothing to correct");
+
+/* Added 2026-12-07. PALLBEARER's importer can now report (`sanitizeReport`,
+   CORONER_SEAM section 7.4 item 3), and its link reader says out loud when a
+   link was not clean. So the promise CORONER can now keep, and be held to,
+   is that a slip it measured arrives with NOTHING for that importer to
+   clamp, default or drop. Asked of PALLBEARER's real core, not of a copy
+   of its ranges. */
+(function () {
+  var PB = require(path.join(ROOT, 'PALLBEARER', 'pallbearer_core.js'));
+  ok('PALLBEARER exports sanitizeReport', typeof PB.sanitizeReport === 'function');
+  if (typeof PB.sanitizeReport !== 'function') return;
+  /* The fork is selective (see the note above `pluck`), so one body would
+     make this an anecdote. A small grid of pitch, pluck position and
+     stiffness is swept, and the check counts how many really arrived. */
+  var bodies = [];
+  [41.2, 49, 55, 65, 73.4, 82.4].forEach(function (f, i) {
+    [0.1, 0.13, 0.2].forEach(function (pp, j) {
+      [0.0006, 0.001].forEach(function (B, k) {
+        bodies.push([f, pp, { inharm: B, noise: 0.02, seed: 21 + i * 7 + j * 3 + k }]);
+      });
+    });
+  });
+  var routed = 0, dirty = [];
+  bodies.forEach(function (b) {
+    var r = CR.autopsy(pluck(b[0], b[1], 2.2, b[2]), SR);
+    if (r.slip.target !== 'PALLBEARER') return;
+    routed++;
+    var m2 = CR.pallbearerLink(r.slip).match(/[#&]p=([^&]+)/);
+    var rr = PB.sanitizeReport(JSON.parse(b64urlDecode(m2[1])).p);
+    if (!rr.clean) dirty.push(b[0] + ' Hz: ' + PB.describeReport(rr));
+  });
+  ok('at least six of the ' + bodies.length + ' bodies reach PALLBEARER, so the next check is not empty', routed >= 6, 'routed ' + routed);
+  ok('every slip that reaches PALLBEARER comes back clean from its importer (' + routed + ' slips)',
+     dirty.length === 0, dirty.join(' | '));
+  var bad = PB.sanitizeReport({ decay: 1e6, pickupPos: 1 });
+  ok('and the check can fail: an out of range slip is NOT clean', bad.clean === false && bad.clamped.length === 1 && bad.unknown.length === 1);
+})();
+
+// ===================================================================
 sec('II. The link is refused where it should be');
 
 ok('a NECROPHONE slip yields no PALLBEARER link',

@@ -411,6 +411,23 @@ ok('report: null, a number and a string all yield defaults and a clean report',
    }));
 var protoPatch = Object.create({ inherited: 1 }); protoPatch.decay = 3;
 ok('report: inherited keys are not reported as unknown', PB.sanitizeReport(protoPatch).clean);
+/* describeReport: the report as one plain sentence for the status line. */
+ok('describe: a clean report says nothing', PB.describeReport(cleanRep) === '' && PB.describeReport(null) === '');
+var said = PB.describeReport(rep);
+ok('describe: names the clamp with both ends', said.indexOf('decay 14 to ' + PB.PARAM_BY_ID.decay.max) >= 0, said);
+ok('describe: names the bad choice, the non-number and the stranger',
+   said.indexOf('style "kazoo", used "' + def.style + '"') >= 0 && said.indexOf('damping "loud", used ' + def.damping) >= 0 &&
+   said.indexOf('pickupPos') >= 0, said);
+(function () {
+  var flood = {}, i;
+  for (i = 0; i < 300; i++) flood['<img src=x onerror=alert(1)>' + new Array(200).join('z') + i] = 1;
+  flood.style = new Array(5000).join('k');
+  var t = PB.describeReport(PB.sanitizeReport(flood));
+  ok('describe: a hostile patch cannot flood the line (' + t.length + ' characters)', t.length < 400 && t.indexOf('and 296 more') >= 0, t.slice(0, 120));
+  var circ = {}; circ.self = circ;
+  var weird = PB.describeReport(PB.sanitizeReport({ damping: circ, decay: [1, 2], tone: { a: 1 } }));
+  ok('describe: a value that cannot be printed does not throw', typeof weird === 'string' && weird.length > 0, weird);
+})();
 (function () {
   var rng = new PB.Rng(20261207), junk = [NaN, Infinity, -Infinity, 'loud', '', '3.5', true, false, [], {}, 1e9, -1e9, 0, null, undefined];
   var agree = true, counted = true, n = 0;
