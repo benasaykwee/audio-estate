@@ -29,9 +29,19 @@
      <dir>/PallbearerStateTest_artefacts/PallbearerStateTest
    (under Release/ or Debug/ when a build type is given, which is why CI
    finds the binary rather than naming it). CI runs exactly this in the
-   macOS job of .github/workflows/pallbearer.yml.                      */
+   macOS job of .github/workflows/pallbearer.yml.
+
+   SECTIONS VII and VIII (2026-12-06): THE LOADER. Until now nothing in the
+   plugin could fill the seam; the editor has a button and a drop for it.
+   VII holds the trim and the root detection (LayerLoader.h) to the numbers
+   the BROWSER's own code produced for the same three signals, measured by
+   running pallbearer.html's trimToAttack and the core's estimateF0 in Node.
+   VIII writes real WAV files and loads them through loadAttackLayerFile,
+   the call the button makes, including the files it must refuse.       */
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_audio_formats/juce_audio_formats.h>
 #include "../pallbearer-juce/Source/PluginProcessor.h"
+#include "../pallbearer-juce/Source/LayerLoader.h"
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -97,6 +107,38 @@ static std::vector<float> playNote(PallbearerAudioProcessor& p, int blocks,
         out.insert(out.end(), L, L + bs);
     }
     return out;
+}
+
+/* A plucked note with silence in front of it: what a player would record.
+   The same formula, term for term, as the Node script that measured the
+   browser's answers below. */
+static std::vector<double> makeNote(double sr, double lead, double secs, double hz)
+{
+    const int n = (int)std::floor((lead + secs) * sr), L = (int)std::floor(lead * sr);
+    std::vector<double> d((size_t)n, 0.0);
+    for (int i = L; i < n; ++i) {
+        const double t = (i - L) / sr;
+        d[(size_t)i] = std::exp(-t * 3.0) * (0.6 * std::sin(6.283185307179586 * hz * t)
+                                             + 0.2 * std::sin(6.283185307179586 * 2 * hz * t));
+    }
+    return d;
+}
+
+static bool near(double a, double b, double rel) { return std::fabs(a - b) <= rel * std::fabs(b); }
+
+static bool writeWav(const juce::File& f, const std::vector<double>& mono, double sr, int chans)
+{
+    f.deleteFile();
+    auto stream = std::make_unique<juce::FileOutputStream>(f);
+    if (!stream->openedOk()) return false;
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::AudioFormatWriter> w(wav.createWriterFor(stream.get(), sr, (unsigned int)chans, 24, {}, 0));
+    if (w == nullptr) return false;
+    stream.release();                                   // the writer owns it now
+    juce::AudioBuffer<float> buf(chans, (int)mono.size());
+    for (int ch = 0; ch < chans; ++ch)
+        for (int i = 0; i < (int)mono.size(); ++i) buf.setSample(ch, i, (float)mono[(size_t)i]);
+    return w->writeFromAudioSampleBuffer(buf, 0, (int)mono.size());
 }
 
 static double rms(const std::vector<float>& v)
@@ -259,6 +301,102 @@ int main()
         block();
         r.setAttackLayer({}, LAYER_SR, ROOT);
         ok("and once nothing plays the last one, nothing is kept", PallbearerTestAccess::kept(r) == 0);
+    }
+
+    std::printf("\n-- VII . the loader's arithmetic, against the browser's own answers\n");
+    {
+        /* sr, silence in front, note length, pitch; then what Node printed
+           for pallbearer.html's trimToAttack and the core's estimateF0. */
+        struct Case { double sr, lead, secs, hz; int len; double sum, f0; int root; };
+        const Case cases[] = {
+            { 48000.0, 0.20, 1.5,  55.0, 28800,  98.520970980772589,  55.160709642933895, 33 },
+            { 44100.0, 0.05, 1.0, 110.0, 26460,  45.016908215141839, 110.11160719879140,  45 },
+            { 96000.0, 0.30, 1.2,  82.4, 57600, 129.51624682718884,   82.571215850355983, 40 },
+        };
+        for (const auto& c : cases) {
+            const auto mono = makeNote(c.sr, c.lead, c.secs, c.hz);
+            pallbearer::LayerFromAudio L;
+            const bool made = pallbearer::layerFromMono(mono, c.sr, L);
+            double sum = 0; for (double v : L.data) sum += v;
+            long a = (long)std::floor(c.sr * 0.06), e = juce::jmin<long>((long)L.data.size(), a + 16384);
+            const double f0 = made ? pallbearer::estimateF0(L.data.data() + a, e - a, c.sr, 28.0, 400.0) : 0.0;
+            const juce::String tag = juce::String(c.hz, 1) + " Hz at " + juce::String((int)c.sr);
+            ok(("trimmed to the browser's length: " + tag).toRawUTF8(), made && (int)L.data.size() == c.len,
+               juce::String((int)L.data.size()) + " samples");
+            ok(("the trimmed samples are the browser's: " + tag).toRawUTF8(), near(sum, c.sum, 1e-9),
+               "sum " + juce::String(sum, 12));
+            ok(("the pitch estimate is the browser's: " + tag).toRawUTF8(), near(f0, c.f0, 1e-9),
+               juce::String(f0, 10) + " Hz");
+            ok(("the root is the browser's, and found rather than defaulted: " + tag).toRawUTF8(),
+               L.root == c.root && L.confident, "MIDI " + juce::String(L.root));
+            ok(("the layer does not end on a step: " + tag).toRawUTF8(), made && L.data.back() == 0.0);
+        }
+        pallbearer::LayerFromAudio untouched;
+        untouched.root = 77;
+        ok("a silent recording is refused", !pallbearer::layerFromMono(std::vector<double>(48000, 0.0), 48000.0, untouched));
+        ok("a recording too short to use is refused", !pallbearer::layerFromMono(std::vector<double>(20, 0.5), 48000.0, untouched));
+        ok("a refusal leaves the caller's layer untouched", untouched.root == 77 && untouched.data.empty());
+        pallbearer::LayerFromAudio brief;
+        ok("a clip too brief to hear a pitch in still loads", pallbearer::layerFromMono(makeNote(8000.0, 0.0, 0.1, 110.0), 8000.0, brief));
+        ok("and its root is the default, said to be a default", brief.root == pallbearer::kLayerDefaultRoot && !brief.confident,
+           "MIDI " + juce::String(brief.root));
+    }
+
+    std::printf("\n-- VIII . the loader, through real files, the way the button calls it\n");
+    {
+        const juce::File dir = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                                   .getChildFile("pallbearer_loader_test_" + juce::String(juce::Random::getSystemRandom().nextInt(1 << 30)));
+        dir.createDirectory();
+        const juce::File mono = dir.getChildFile("a1_mono.wav"), stereo = dir.getChildFile("a2_stereo.wav"),
+                         junk = dir.getChildFile("not_audio.wav"), quiet = dir.getChildFile("silence.wav"),
+                         gone = dir.getChildFile("never_written.wav");
+        const bool wrote = writeWav(mono, makeNote(48000.0, 0.2, 1.5, 55.0), 48000.0, 1)
+                        && writeWav(stereo, makeNote(44100.0, 0.05, 1.0, 110.0), 44100.0, 2)
+                        && writeWav(quiet, std::vector<double>(48000, 0.0), 48000.0, 1)
+                        && junk.replaceWithText("this is a text file wearing a wav's name");
+        ok("the test could write its files", wrote, dir.getFullPathName());
+
+        PallbearerAudioProcessor p;
+        p.prepareToPlay(SR, 256);
+        const int serial0 = p.layerSerial.load();
+        const auto r1 = p.loadAttackLayerFile(mono);
+        double secs = 0, root = 0;
+        ok("a mono WAV loads", r1.ok && p.hasAttackLayer(), r1.message);
+        ok("it is trimmed to the attack", r1.ok && near(r1.seconds, 0.6, 1e-9) && p.attackLayerInfo(secs, root) && near(secs, 0.6, 1e-9),
+           juce::String(r1.seconds, 4) + " s");
+        ok("its root is found from the file", r1.root == 33 && r1.confident && root == 33.0, "MIDI " + juce::String(r1.root));
+        ok("an open editor is told the layer changed", p.layerSerial.load() != serial0);
+
+        setParam(p, "strGain", 0.0f);
+        setParam(p, "atkGain", 0.8f);
+        ok("the loaded file is what sounds on the sampled path", rms(playNote(p, 40)) > 1e-4);
+
+        juce::MemoryBlock saved;
+        p.getStateInformation(saved);
+        PallbearerAudioProcessor q;
+        q.prepareToPlay(SR, 256);
+        q.setStateInformation(saved.getData(), (int)saved.getSize());
+        double qsecs = 0, qroot = 0;
+        ok("a layer loaded from a file survives the session save", q.attackLayerInfo(qsecs, qroot) && qsecs == secs && qroot == root);
+
+        std::vector<double> before, after; double bsr = 0, broot = 0, asr = 0, aroot = 0;
+        p.copyAttackLayer(before, bsr, broot);
+        const auto rj = p.loadAttackLayerFile(junk);
+        ok("a file that is not audio is refused, with words for the player", !rj.ok && rj.message.isNotEmpty(), rj.message);
+        const auto rq = p.loadAttackLayerFile(quiet);
+        ok("a silent file is refused", !rq.ok && rq.message.isNotEmpty(), rq.message);
+        const auto rg = p.loadAttackLayerFile(gone);
+        ok("a file that is not there is refused", !rg.ok && rg.message.isNotEmpty(), rg.message);
+        p.copyAttackLayer(after, asr, aroot);
+        ok("every refusal left the loaded layer exactly as it was", before == after && bsr == asr && broot == aroot && !before.empty());
+
+        const auto r2 = p.loadAttackLayerFile(stereo);
+        ok("a stereo file loads as one mono layer", r2.ok && p.attackLayerInfo(secs, root) && near(secs, 0.6, 1e-9), r2.message);
+        ok("a second file replaces the first, at its own root", r2.root == 45 && root == 45.0, "MIDI " + juce::String(r2.root));
+
+        p.setAttackLayer({}, 48000.0, 33.0);
+        ok("Clear leaves no layer", !p.attackLayerInfo(secs, root) && !p.hasAttackLayer());
+        dir.deleteRecursively();
     }
 
     std::printf("\n%d passed, %d failed\n", pass, fail);

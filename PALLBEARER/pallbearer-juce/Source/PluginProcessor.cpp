@@ -1,6 +1,8 @@
 /* PALLBEARER — PluginProcessor.cpp */
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "LayerLoader.h"
+#include <juce_audio_formats/juce_audio_formats.h>
 #include <cmath>
 #include <cstring>
 
@@ -322,6 +324,7 @@ bool PallbearerAudioProcessor::setAttackLayer(std::vector<double> data, double s
         if (fresh) keep.push_back(fresh);
         layerKeep.swap(keep);
     }
+    layerSerial.fetch_add(1);
     return true;                        // `dead` frees here, outside the lock, off the audio thread
 }
 
@@ -335,6 +338,73 @@ void PallbearerAudioProcessor::copyAttackLayer(std::vector<double>& data, double
     const LayerRef l = currentLayer();
     if (l) { data = l->data; sr = l->view.sr; root = l->view.root; }
     else   { data.clear(); sr = 48000.0; root = 33.0; }
+}
+
+bool PallbearerAudioProcessor::attackLayerInfo(double& seconds, double& root) const
+{
+    const LayerRef l = currentLayer();
+    if (!l) return false;
+    seconds = l->view.sr > 0.0 ? (double)l->view.length / l->view.sr : 0.0;
+    root = l->view.root;
+    return true;
+}
+
+/* ---- the loader -------------------------------------------------------- */
+juce::String PallbearerAudioProcessor::layerFileWildcard()
+{
+    juce::AudioFormatManager fm;
+    fm.registerBasicFormats();
+    return fm.getWildcardForAllFormats();
+}
+
+PallbearerAudioProcessor::LayerLoad PallbearerAudioProcessor::loadAttackLayerFile(const juce::File& file)
+{
+    LayerLoad r;
+    if (!file.existsAsFile()) { r.message = "That file is not there any more."; return r; }
+
+    juce::AudioFormatManager fm;
+    fm.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader(fm.createReaderFor(file));
+    if (reader == nullptr) { r.message = "Could not read that as audio."; return r; }
+
+    const double sr = reader->sampleRate;
+    const int chans = (int)reader->numChannels;
+    if (!std::isfinite(sr) || sr < 8000.0 || sr > 384000.0 || chans < 1) {
+        r.message = "That file's sample rate is not one PALLBEARER can play.";
+        return r;
+    }
+    const juce::int64 want = juce::jmin<juce::int64>(reader->lengthInSamples,
+                                                     (juce::int64)(kMaxLayerFileSeconds * sr));
+    if (want < 32) { r.message = "That file is silent, or too short to use."; return r; }
+
+    juce::AudioBuffer<float> buf(chans, (int)want);
+    if (!reader->read(&buf, 0, (int)want, 0, true, true)) {
+        r.message = "Could not read that as audio.";
+        return r;
+    }
+
+    // mono sum: the layer is a transient, and stereo would double the data
+    std::vector<double> mono((size_t)want, 0.0);
+    for (int ch = 0; ch < chans; ++ch) {
+        const float* d = buf.getReadPointer(ch);
+        for (juce::int64 i = 0; i < want; ++i) mono[(size_t)i] += (double)d[i];
+    }
+    if (chans > 1) for (auto& v : mono) v /= (double)chans;
+    for (double v : mono) if (!std::isfinite(v)) { r.message = "Could not read that as audio."; return r; }
+
+    LayerFromAudio made;
+    if (!layerFromMono(mono, sr, made)) { r.message = "That file is silent, or too short to use."; return r; }
+
+    const double seconds = (double)made.data.size() / sr;
+    if (!setAttackLayer(std::move(made.data), sr, (double)made.root)) {
+        r.message = "That file did not make a layer PALLBEARER can play.";
+        return r;
+    }
+    r.ok = true;
+    r.seconds = seconds;
+    r.root = made.root;
+    r.confident = made.confident;
+    return r;
 }
 
 juce::AudioProcessorEditor* PallbearerAudioProcessor::createEditor()
