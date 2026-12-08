@@ -200,6 +200,21 @@ function parseBaselines(out, label) {
    this cannot fire on slow-but-working. It fires on stuck. */
 var RUN_TIMEOUT_MS = 5 * 60 * 1000;
 
+/* SINGLE-THREADED added 2026-12-08. The teardown hang described above was
+   measured rather than guessed at. On node v26.5.0, casket_ui_test.js hung in
+   exit on 6 of 12 plain runs, and it is not that harness's fault: one full
+   run of this script died on pallbearer_regression.js instead. Any harness
+   can lose the race. --v8-pool-size does not help (6 of 12 again at 1).
+   --single-threaded does: 24 of 24 runs exited. It tells V8 to keep its
+   background work on the main thread, so there is no worker pool to join.
+
+   The flag changes how V8 schedules compilation and garbage collection, not
+   what the JavaScript computes, so a count is the same count either way.
+   Node refuses the flag in NODE_OPTIONS, which is why it is passed here,
+   and why every harness is launched with the node that is running this
+   script rather than whichever `node` the shell finds first. */
+var NODE = JSON.stringify(process.execPath) + ' --single-threaded';
+
 function run(cmd, cwd) {
   try {
     return cp.execSync(cmd, {
@@ -212,8 +227,8 @@ function run(cmd, cwd) {
         cmd + ': no exit after ' + (RUN_TIMEOUT_MS / 1000) + ' s, killed.\n' +
         '    If its output ended with a passing summary, the tests are fine and\n' +
         '    the process is stuck in shutdown. Check `node -v`: this is known on\n' +
-        '    v26 and absent on the node 20 CI pins. Running that one harness on\n' +
-        '    its own, or on node 20, will confirm it in seconds.');
+        '    v26 and was thought cured by --single-threaded (see NODE above).\n' +
+        '    Running that one harness on its own will confirm it in seconds.');
     }
     throw e;
   }
@@ -264,7 +279,7 @@ function collect() {
 
     /* byte-stable render baselines */
     if (s.regression) {
-      p.baselines = parseBaselines(run('node ' + JSON.stringify(s.regression), dir), name + ' regression');
+      p.baselines = parseBaselines(run(NODE + ' ' + JSON.stringify(s.regression), dir), name + ' regression');
       say('   baselines   ' + p.baselines);
     } else { p.baselines = null; say('   baselines   none'); }
 
@@ -285,7 +300,7 @@ function collect() {
       var value;
       if (h.slow && !FULL && prior) { value = prior.value; cached++; }
       else {
-        var o = run('node ' + JSON.stringify(h.file), dir);
+        var o = run(NODE + ' ' + JSON.stringify(h.file), dir);
         if (h.external && /SKIPPED \u2014 /.test(o)) {
           /* the dependency is absent, so nothing was measured; see SPEC */
           if (!prior) throw new Error(key + ': SKIPPED (dependency absent) and never measured. ' +
