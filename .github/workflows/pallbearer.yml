@@ -129,6 +129,34 @@ jobs:
           fi
 
   # ---------------------------------------------------------------------------
+  # THE COST GATE, added 2026-12-12. tests/pallbearer_cpu.js existed since
+  # August and was never a CI step. It runs here in its --ci form, which is
+  # built to survive a shared runner rather than to measure one:
+  #   - an ABSOLUTE floor of 1x realtime and nothing tighter, the one absolute
+  #     number that means the same on every machine (NECROPHONE's lesson in
+  #     STATUS.md: its 2x bar failed by a rounding hair on its first run);
+  #   - RATIOS against one string measured seconds earlier in the same
+  #     process, minimum of seven, 50% headroom, so a slow box scales both;
+  #   - a case over tolerance is measured twice more, each against a fresh
+  #     reference, before it may fail, because timing noise only ever adds.
+  # It never blesses (--ci refuses to), and its own job, so nothing else is
+  # running in the process while it times. What it does NOT catch: a 20%
+  # regression. See the header of the test.
+  cpu:
+    name: CPU gate (ratios + a 1x realtime floor)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: PALLBEARER
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+      - name: Nothing got heavier, and everything still plays live
+        run: node tests/pallbearer_cpu.js --ci
+
+  # ---------------------------------------------------------------------------
   # LAW 1's control, on an architecture where it can be false.
   #
   # WHY THIS JOB EXISTS. Runs #1 and #2 both failed at "LAW 1 still bites"

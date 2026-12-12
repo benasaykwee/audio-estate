@@ -54,7 +54,7 @@ bass read as *played* is not the string model, it is the decision about which st
 | `tests/pallbearer_library_test.js` | **<!--c:pallbearer.pallbearer_library_test-->81<!--/c--> checks** on the patch library: the factory file, hostile imports, the user store. |
 | `tests/pallbearer_regression.js` | **<!--c:pallbearer.baselines-->22<!--/c--> byte-stable baselines:** eleven phrases, and a twin of each with drive at 0. |
 | `tests/pallbearer_fuzz.js` | **94,241 hostile cases.** |
-| `tests/pallbearer_cpu.js` | Cost gate. Ratios, minimum-of-seven, 50% tolerance. |
+| `tests/pallbearer_cpu.js` | Cost gate. Ratios, minimum-of-seven, 50% tolerance, and a 1x realtime floor. In CI since 2026-12-12 (`--ci`). |
 | `tests/underworld_handoff.js` | **25 checks** through the real mastering chain. |
 | `tools/build_report.js` | Runs every gate and writes `THE_CARRY.html`. |
 | `tools/compile_check.sh` | Compiles the plugin sources against real JUCE headers. Seconds, any platform. |
@@ -65,7 +65,7 @@ node tests/pallbearer_plugin_test.js       # DAW parameter list vs the core
 node tests/pallbearer_library_test.js      # the patch library
 node tests/pallbearer_regression.js        # byte-stable baselines  (--bless to re-record)
 node tests/pallbearer_fuzz.js              # hostile input
-node tests/pallbearer_cpu.js               # cost gate            (--bless to re-record)
+node tests/pallbearer_cpu.js               # cost gate            (--ci as CI runs it; --bless only on the baseline's machine)
 node tests/underworld_handoff.js           # the seam into AUTOPSY/RIGOR/CASKET
 node pallbearer_sync.js                    # after editing patches/factory.json or the library
 node pallbearer_sync.js --check            # verify the embeds and FactoryPatches.h
@@ -287,6 +287,28 @@ The gate still passes, and that is not reassurance: its baseline was recorded on
 to hide exactly this. **`cpu_baseline.json` was NOT re-blessed**, because a bless from this Mac
 would rewrite every ratio from the wrong machine. It wants re-blessing wherever it was
 recorded, and it is not a step in `.github/workflows/pallbearer.yml` at all.
+
+**Settled 2026-12-12: this Mac is not that machine, so the baseline stays.** The file
+was recorded on 2026-08-17, four days before PALLBEARER was first committed, and its
+ratios match no measurement ever taken on this Mac (an Apple M4: coupling_on 2.5x
+against the file's 4.27x, on 2026-11-23 and again on 2026-12-12). It came from the
+Linux aarch64 sandbox the plugin notes below describe, which cannot be reached, so
+nobody can re-bless it where it was recorded. It was left alone on purpose: it is the
+higher of the two machines on every heavy case, which is the safe side for a gate that
+now also runs on CI runners nobody has measured. The file now says so in a `machine`
+field, and `--bless` stamps one from now on.
+
+**The gate is in CI as of 2026-12-12**, as its own job, in a form built for a shared
+runner rather than for this Mac: a 1x realtime floor (the one absolute number with the
+same meaning everywhere, which is where NECROPHONE ended up after its 2x bar cried wolf),
+the existing ratios with 50% headroom, and, under `--ci` only, two fresh re-measurements
+of any case over tolerance before it may fail. Both halves were shown to bite: a floor
+raised to 1000x failed every case, and a per-sample allocation planted in the coupling
+path failed the three cases that couple (over 15x their baseline ratios) and passed the three that do
+not. What is still true: it will not catch a 20% regression, and the drive stage's 26%
+on `everything_on` remains inside its headroom. Its first run on an x86 runner has not
+happened yet; the job prints the machine and node version so the first log says what
+the ratios are there.
 
 ---
 

@@ -1,6 +1,8 @@
 /* PALLBEARER CPU — measure now, before there is anything to regress.
    node tests/pallbearer_cpu.js            check against the baseline
-   node tests/pallbearer_cpu.js --bless    re-record
+   node tests/pallbearer_cpu.js --ci       the same, in the form CI runs (below)
+   node tests/pallbearer_cpu.js --bless    re-record (only on the machine that
+                                           recorded cpu_baseline.json; see there)
 
    Six waveguides, four dispersion allpasses each, a three-mode body and a
    coil filter is not free, and the first time that matters will be inside
@@ -14,11 +16,19 @@
    fails whenever the CI box is busy is a gate people learn to ignore. */
 'use strict';
 var fs = require('fs');
+var os = require('os');
 var path = require('path');
 var PB = require('../pallbearer_core.js');
 
 var BASELINE = path.join(__dirname, 'cpu_baseline.json');
 var bless = process.argv.indexOf('--bless') >= 0;
+var ci = process.argv.indexOf('--ci') >= 0;
+/* a deliberate fault for the gate's own test: --floor=N raises the
+   realtime floor, so the floor can be shown to bite without slowing
+   anything down. Never used by CI. */
+var floorArg = process.argv.filter(function (a) { return a.indexOf('--floor=') === 0; })[0];
+var FLOOR = floorArg ? Number(floorArg.slice(8)) : 1;
+if (!isFinite(FLOOR) || FLOOR <= 0) FLOOR = 1;
 var SR = 48000;
 var BLOCK = 128;
 var SECONDS = 4;
@@ -70,9 +80,19 @@ var CASES = [
    ignore it. Every case now runs twice before the clock starts. */
 CASES.forEach(function (c) { timeCase(c.patch, c.notes, 1); timeCase(c.patch, c.notes, 1); });
 
+function minOfSeven(c) {
+  var runs = [];
+  for (var i = 0; i < 7; i++) runs.push(timeCase(c.patch, c.notes, SECONDS));
+  runs.sort(function (a, b) { return a - b; });
+  return runs[0];
+}
+
 var results = {};
 var refMs = 0;
-console.log('PALLBEARER CPU — ' + SECONDS + ' s of audio per case, block ' + BLOCK + ', ' + SR + ' Hz\n');
+var msOf = {};
+console.log('PALLBEARER CPU — ' + SECONDS + ' s of audio per case, block ' + BLOCK + ', ' + SR + ' Hz');
+console.log('  machine: ' + process.platform + ' ' + process.arch + ', ' + ((os.cpus()[0] || {}).model || 'cpu unknown') +
+            ', ' + os.cpus().length + ' cpus, node ' + process.version + '\n');
 CASES.forEach(function (c) {
   /* MINIMUM of seven, not the median. Noise on a shared machine is strictly
      additive — a scheduler preemption or a GC pause can only ever make a run
@@ -85,6 +105,7 @@ CASES.forEach(function (c) {
   for (var i = 0; i < 7; i++) runs.push(timeCase(c.patch, c.notes, SECONDS));
   runs.sort(function (a, b) { return a - b; });
   var ms = runs[0];
+  msOf[c.name] = ms;
   if (c.name === 'reference_1_string') refMs = ms;
   var realtime = (SECONDS * 1000) / ms;
   results[c.name] = { ratio: +(ms / refMs).toFixed(3) };
@@ -98,11 +119,15 @@ console.log('\n  reference case ran ' + ((SECONDS * 1000) / refMs).toFixed(0) + 
 console.log('  heaviest case is ' + slowest.toFixed(2) + '× the reference');
 
 if (bless || !fs.existsSync(BASELINE)) {
+  if (ci) { console.log('\n✗ --ci never blesses: a baseline is recorded by a person on a known machine.'); process.exit(1); }
   fs.writeFileSync(BASELINE, JSON.stringify({
     recorded: new Date().toISOString().slice(0, 10), version: PB.VERSION,
-    note: 'ratios against reference_1_string, not absolute times',
+    machine: process.platform + ' ' + process.arch + ', ' + ((os.cpus()[0] || {}).model || 'cpu unknown') + ', node ' + process.version,
+    note: 'ratios against reference_1_string, not absolute times. Re-bless ONLY on the machine named here: ' +
+          'ratios are partly a property of the machine (2026-12-12: an Apple M4 measured coupling_on at 2.5x where this ' +
+          'file once said 4.27x), so a bless from elsewhere rewrites what the gate defends.',
     ratios: results
-  }, null, 2));
+  }, null, 2) + '\n');
   console.log('\n' + (bless ? 'BLESSED' : 'no baseline found — recorded') + ' ' +
               Object.keys(results).length + ' cost ratios at v' + PB.VERSION);
   process.exit(0);
@@ -110,6 +135,37 @@ if (bless || !fs.existsSync(BASELINE)) {
 
 var base = JSON.parse(fs.readFileSync(BASELINE, 'utf8'));
 var fails = 0;
+
+/* THE ABSOLUTE FLOOR, added 2026-12-12 for CI. The one absolute number with
+   a meaning on every machine: below 1x realtime an instrument cannot play
+   live anywhere. NECROPHONE settled on exactly this after its 2x bar cried
+   wolf on a shared runner (STATUS.md). Every case here runs a hundred times
+   faster than that on any machine measured so far, so the floor never
+   trips on a slow day; it trips on a catastrophe the ratios could share
+   with the reference (a denormal storm, a hang in the common path), which
+   a ratio gate cannot see because both numbers grow together. */
+console.log('\nthe floor: every case faster than ' + FLOOR + '× realtime');
+Object.keys(msOf).forEach(function (k) {
+  var rt = (SECONDS * 1000) / msOf[k];
+  if (!(rt >= FLOOR)) { console.log('  ✗ ' + k.padEnd(20) + rt.toFixed(2) + '× realtime'); fails++; }
+});
+if (!fails) console.log('  ✓ all ' + Object.keys(msOf).length + ' cases, slowest ' +
+                        Math.min.apply(null, Object.keys(msOf).map(function (k) { return (SECONDS * 1000) / msOf[k]; })).toFixed(0) + '× realtime');
+
+/* --ci: A SECOND LOOK BEFORE A RATIO FAILS. Timing noise only ever adds, so
+   a case over tolerance is measured again, twice at most, each time against
+   a fresh reference, and the lowest ratio seen is the one judged. A real
+   regression is heavier on every look; a scheduler hiccup is not. Locally
+   the first look stands, so a person sees the raw number. */
+function remeasure(c) {
+  var best = results[c.name].ratio;
+  for (var tries = 0; tries < 2; tries++) {
+    var ref = minOfSeven(CASES[0]), ms = minOfSeven(c);
+    best = Math.min(best, +(ms / ref).toFixed(3));
+    if (best / base.ratios[c.name].ratio <= TOL) break;
+  }
+  return best;
+}
 /* 50% headroom, and that is a deliberate admission rather than a target.
    This is a coarse net: it will catch a per-sample allocation, a filter
    recomputed inside the loop, or an accidental O(n²) — the mistakes that
@@ -123,6 +179,11 @@ Object.keys(results).forEach(function (k) {
   var was = base.ratios[k];
   if (!was) { console.log('  ? ' + k.padEnd(20) + 'NEW — not in baseline'); fails++; return; }
   var now = results[k].ratio, r = now / was.ratio;
+  if (r > TOL && ci) {
+    var again = remeasure(CASES.filter(function (c) { return c.name === k; })[0]);
+    console.log('  · ' + k.padEnd(20) + 'over tolerance at ' + now + '×; measured again: ' + again + '×');
+    now = again; r = now / was.ratio;
+  }
   if (r > TOL) { console.log('  ✗ ' + k.padEnd(20) + was.ratio + '× → ' + now + '×  (' + ((r - 1) * 100).toFixed(0) + '% heavier)'); fails++; }
   else console.log('  ✓ ' + k.padEnd(20) + was.ratio + '× → ' + now + '×');
 });

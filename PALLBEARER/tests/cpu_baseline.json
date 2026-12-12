@@ -1,7 +1,8 @@
 {
   "recorded": "2026-08-17",
   "version": "0.3",
-  "note": "ratios against reference_1_string, not absolute times",
+  "machine": "NOT this repository's Mac. Recorded 2026-08-17, before PALLBEARER was committed (0e35d6f, 2026-08-21), in the Linux aarch64 build sandbox the README describes, which cannot be reached from here. Inferred, not stamped: the file carried no machine field until 2026-12-12.",
+  "note": "ratios against reference_1_string, not absolute times. NOT re-blessed 2026-12-12 on purpose: on an Apple M4 every heavy ratio sits BELOW these (coupling_on 2.5x, everything_on 3.4x, six_string_full 4.5x), so this file is the higher envelope of the two machines measured, which is the safe side for a gate that also runs on CI runners nobody has measured. Re-bless only on a machine named in a machine field, and write it down.",
   "ratios": {
     "reference_1_string": {
       "ratio": 1
