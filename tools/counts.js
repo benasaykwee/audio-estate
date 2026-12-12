@@ -94,6 +94,7 @@ var SPEC = {
     harnesses: [
       { file: 'pallbearer_test.js' },
       { file: 'tests/pallbearer_plugin_test.js' },
+      { file: 'tests/pallbearer_library_test.js' },
       { file: 'tests/underworld_handoff.js' }
     ]
   },

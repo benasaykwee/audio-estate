@@ -40,10 +40,20 @@ public:
        will cut it off. Report the worst case the parameter range allows. */
     double getTailLengthSeconds() const override { return 12.0; }
 
-    int getNumPrograms() override { return 1; }
-    int getCurrentProgram() override { return 0; }
-    void setCurrentProgram(int) override {}
-    const juce::String getProgramName(int) override { return "Bearer"; }
+    /* THE FACTORY PATCHES, as host programs (2026-12-12). Program 0 is
+       "Init", every parameter at its default, which is what a fresh
+       instance sounds like, so the host's preset menu tells the truth
+       before anybody touches it. Programs 1..N are patches/factory.json,
+       compiled in as FactoryPatches.h by pallbearer_sync.js: the same nine
+       voices as the browser's buttons, the same values its sanitize()
+       produced. Choosing one sets every parameter through the host
+       (setValueNotifyingHost), so automation and undo see it. Factory
+       names cannot be changed from a host; a person's own patches are the
+       host's own preset files, which getStateInformation already serves. */
+    int getNumPrograms() override;
+    int getCurrentProgram() override { return currentProgram; }
+    void setCurrentProgram(int index) override;
+    const juce::String getProgramName(int index) override;
     void changeProgramName(int, const juce::String&) override {}
 
     void getStateInformation(juce::MemoryBlock&) override;
@@ -105,6 +115,7 @@ public:
 private:
     std::unique_ptr<pallbearer::PallbearerCore> core;
     double currentSr = 48000.0;
+    int currentProgram = 0;                 // message thread only
 
     /* Scratch in double, because the core is a double engine and converting
        per sample inside the render loop would both cost more and put a

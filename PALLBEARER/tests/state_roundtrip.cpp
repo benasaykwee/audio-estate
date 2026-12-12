@@ -37,7 +37,14 @@
    the BROWSER's own code produced for the same three signals, measured by
    running pallbearer.html's trimToAttack and the core's estimateF0 in Node.
    VIII writes real WAV files and loads them through loadAttackLayerFile,
-   the call the button makes, including the files it must refuse.       */
+   the call the button makes, including the files it must refuse.
+
+   SECTION IX (2026-12-12): THE FACTORY PROGRAMS. The host's preset menu is
+   patches/factory.json compiled in as FactoryPatches.h. The expected values
+   here are read from the JSON itself, found beside this file through
+   __FILE__, so the generated header is held to its source rather than to
+   itself. Choosing a program must set real parameters, change the sound,
+   survive a session save, and refuse an index off the list.          */
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 #include "../pallbearer-juce/Source/PluginProcessor.h"
@@ -397,6 +404,109 @@ int main()
         p.setAttackLayer({}, 48000.0, 33.0);
         ok("Clear leaves no layer", !p.attackLayerInfo(secs, root) && !p.hasAttackLayer());
         dir.deleteRecursively();
+    }
+
+    std::printf("\n-- IX . the factory programs\n");
+    {
+        const auto json = juce::JSON::parse(juce::File(__FILE__).getParentDirectory()
+                                                .getSiblingFile("patches").getChildFile("factory.json"));
+        const auto* list = json.getProperty("patches", juce::var()).getArray();
+        ok("patches/factory.json was found beside the test and parsed", list != nullptr && list->size() > 0,
+           list ? juce::String(list->size()) + " patches" : juce::String("not found"));
+        if (list != nullptr) {
+            PallbearerAudioProcessor p, ref;
+            p.prepareToPlay(SR, 256);
+            ok("programs are Init plus every factory patch", p.getNumPrograms() == 1 + list->size(),
+               juce::String(p.getNumPrograms()));
+            ok("a fresh instance is on program 0, called Init", p.getCurrentProgram() == 0 && p.getProgramName(0) == "Init");
+            bool namesOk = true;
+            for (int i = 0; i < list->size(); ++i)
+                namesOk = namesOk && p.getProgramName(i + 1) == (*list)[i].getProperty("name", "").toString();
+            ok("every program name is the name in the JSON, in order", namesOk);
+            ok("a name off the list is empty, not a neighbour's", p.getProgramName(p.getNumPrograms()).isEmpty());
+
+            /* the option keys a host stores as an index, from Parameters.h */
+            auto keysFor = [](const juce::String& id) -> juce::StringArray {
+                if (id == "tuning") return pallbearer::tuningKeys();
+                if (id == "style") return pallbearer::styleKeys();
+                if (id == "artic") return pallbearer::articKeys();
+                if (id == "pickupInv") return pallbearer::polarityKeys();
+                return {};
+            };
+            /* every parameter: the JSON's value when it names one, the
+               default when it does not, exactly as sanitize() reads a delta */
+            auto matches = [&](int prog, juce::String& why) {
+                const auto patch = (*list)[prog - 1].getProperty("patch", juce::var());
+                for (auto* prm : p.getParameters()) {
+                    auto* r = dynamic_cast<juce::RangedAudioParameter*>(prm);
+                    if (!r) continue;
+                    const auto id = r->getParameterID();
+                    const float have = p.apvts.getRawParameterValue(id)->load();   // what the core is fed
+                    float want = r->convertFrom0to1(r->getDefaultValue());
+                    if (patch.hasProperty(id)) {
+                        const auto keys = keysFor(id);
+                        want = keys.isEmpty() ? (float)(double)patch.getProperty(id, 0.0)
+                                              : (float)keys.indexOf(patch.getProperty(id, "").toString());
+                    }
+                    /* A host stores a parameter as 0..1 in a float, so a
+                       value set from outside lands a few ulp from the
+                       decimal. The expectation is therefore what a host
+                       setting the JSON's value would leave in a second,
+                       untouched processor: same quantization, independent
+                       source (the JSON, not the generated header). */
+                    auto* rr = ref.apvts.getParameter(id);
+                    rr->setValueNotifyingHost(rr->convertTo0to1(want));
+                    want = ref.apvts.getRawParameterValue(id)->load();
+                    if (have != want) { char b[160]; std::snprintf(b, sizeof b, " %.9g vs %.9g (getValue %.9g)", have, want, r->convertFrom0to1(r->getValue())); why = id + juce::String(b); return false; }
+                }
+                return true;
+            };
+            bool allOk = true; juce::String why;
+            for (int i = 1; i <= list->size() && allOk; ++i) {
+                p.setCurrentProgram(i);
+                allOk = p.getCurrentProgram() == i && matches(i, why);
+                if (!allOk) why = p.getProgramName(i) + ": " + why;
+            }
+            ok("every program sets every parameter to the JSON's value or its default", allOk, why);
+
+            p.setCurrentProgram(0);
+            const auto init = playNote(p, 40);
+            p.setCurrentProgram(5);                 // Slap
+            const auto slap = playNote(p, 40);
+            ok("choosing a program changes the sound", init != slap && rms(slap) > 1e-4,
+               "rms " + juce::String(rms(init), 5) + " -> " + juce::String(rms(slap), 5));
+
+            p.setCurrentProgram(0);
+            bool atDefault = true;
+            for (auto* prm : p.getParameters())
+                if (auto* r = dynamic_cast<juce::RangedAudioParameter*>(prm))
+                    atDefault = atDefault && r->getValue() == r->getDefaultValue();
+            ok("Init after a program puts every parameter back to its default", atDefault && p.getCurrentProgram() == 0);
+
+            p.setCurrentProgram(3);
+            juce::MemoryBlock sess;
+            p.getStateInformation(sess);
+            PallbearerAudioProcessor q;
+            q.prepareToPlay(SR, 256);
+            q.setStateInformation(sess.getData(), (int)sess.getSize());
+            juce::String qwhy;
+            ok("a session saved on a program reopens on it, with its values", q.getCurrentProgram() == 3 && [&] {
+                   for (int k = 0; k < p.getParameters().size(); ++k)
+                       if (p.getParameters()[k]->getValue() != q.getParameters()[k]->getValue()) return false;
+                   return true; }());
+
+            p.setCurrentProgram(99);
+            p.setCurrentProgram(-1);
+            ok("an index off the list is ignored: program and sound unchanged", p.getCurrentProgram() == 3 && matches(3, why), why);
+
+            /* a session written by a build with fewer programs, or by hand */
+            auto st = p.apvts.copyState();
+            st.setProperty("program", 4000, nullptr);
+            juce::MemoryBlock odd;
+            if (auto x = st.createXml()) p.copyXmlToBinary(*x, odd);
+            q.setStateInformation(odd.getData(), (int)odd.getSize());
+            ok("a saved program number off the list reopens as 0, not out of range", q.getCurrentProgram() == 0);
+        }
     }
 
     std::printf("\n%d passed, %d failed\n", pass, fail);

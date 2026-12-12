@@ -1,0 +1,26 @@
+{
+  "format": "pallbearer-patch-library",
+  "version": 1,
+  "instrument": "PALLBEARER",
+  "note": "Factory patches. Each patch is a DELTA from the core defaults: a parameter left out means its default. Read by pallbearer.html (embedded by pallbearer_sync.js) and compiled into the plugin as pallbearer-juce/Source/FactoryPatches.h (written by the same script). Edit this file, then run node pallbearer_sync.js.",
+  "patches": [
+    { "name": "Precision",
+      "patch": {"tuning": "standard-4", "style": "finger", "pickupA": 0.25, "pickupB": 0.25, "pickupMix": 0.5, "pluckPos": 0.14, "damping": 0.34, "inharm": 0.42, "decay": 4.2, "bodyFreq": 88, "bodyMix": 0.34, "tone": 2600, "drive": 0.14, "hardness": 0.4} },
+    { "name": "Jazz (both on)",
+      "patch": {"tuning": "standard-4", "style": "finger", "pickupA": 0.09, "pickupB": 0.24, "pickupMix": 0.5, "pluckPos": 0.11, "damping": 0.24, "inharm": 0.32, "decay": 5.2, "bodyFreq": 96, "bodyMix": 0.24, "tone": 4200, "drive": 0.08, "hardness": 0.46} },
+    { "name": "Bridge & bright",
+      "patch": {"style": "pick", "pickupA": 0.06, "pickupMix": 0, "pluckPos": 0.06, "damping": 0.16, "inharm": 0.3, "decay": 4, "tone": 6500, "drive": 0.2, "hardness": 0.75, "bodyMix": 0.18} },
+    { "name": "Flatwound thump",
+      "patch": {"style": "thumb", "pickupA": 0.22, "pickupMix": 0.2, "pluckPos": 0.24, "damping": 0.62, "inharm": 0.48, "decay": 2.4, "tone": 1500, "drive": 0.1, "hardness": 0.2, "bodyFreq": 78, "bodyMix": 0.42} },
+    { "name": "Slap",
+      "patch": {"style": "slap", "pickupA": 0.08, "pickupB": 0.26, "pickupMix": 0.5, "pluckPos": 0.05, "damping": 0.1, "inharm": 0.26, "decay": 5, "tone": 8000, "drive": 0.22, "hardness": 0.9, "bodyMix": 0.2} },
+    { "name": "Fretless",
+      "patch": {"style": "finger", "pickupA": 0.13, "pickupB": 0.28, "pickupMix": 0.6, "pluckPos": 0.17, "damping": 0.3, "inharm": 0.2, "decay": 6.5, "glide": 0.09, "tone": 3000, "drive": 0.06, "bodyMix": 0.38} },
+    { "name": "Upright-ish",
+      "patch": {"tuning": "standard-4", "style": "finger", "pickupA": 0.3, "pickupMix": 0, "pluckPos": 0.3, "damping": 0.66, "inharm": 0.12, "decay": 1.9, "bodyFreq": 68, "bodyQ": 5.5, "bodyMix": 0.62, "tone": 1200, "drive": 0.04, "hardness": 0.15, "relDamp": 0.05} },
+    { "name": "Palm-muted",
+      "patch": {"style": "muted", "pickupA": 0.12, "pickupMix": 0.3, "pluckPos": 0.08, "damping": 0.55, "decay": 1.1, "tone": 2200, "drive": 0.16, "hardness": 0.55, "relDamp": 0.03} },
+    { "name": "Five-string sub",
+      "patch": {"tuning": "standard-5", "style": "finger", "pickupA": 0.14, "pickupB": 0.27, "pickupMix": 0.45, "pluckPos": 0.12, "damping": 0.3, "inharm": 0.55, "decay": 5.5, "bodyFreq": 62, "bodyMix": 0.4, "tone": 2400, "drive": 0.1} }
+  ]
+}

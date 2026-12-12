@@ -1,5 +1,5 @@
 {
-  "changed": "2026-12-07",
+  "changed": "2026-12-12",
   "projects": {
     "autopsy": {
       "harnesses": {
@@ -111,8 +111,12 @@
           "measured": "2026-12-07"
         },
         "pallbearer_plugin_test": {
-          "value": 47,
-          "measured": "2026-11-23"
+          "value": 60,
+          "measured": "2026-12-12"
+        },
+        "pallbearer_library_test": {
+          "value": 81,
+          "measured": "2026-12-12"
         },
         "underworld_handoff": {
           "value": 25,
@@ -121,9 +125,9 @@
       },
       "parity": 14275,
       "baselines": 22,
-      "assertions": 312,
-      "harnessCount": 3,
-      "measured": "2026-12-07"
+      "assertions": 406,
+      "harnessCount": 4,
+      "measured": "2026-12-12"
     },
     "coroner": {
       "harnesses": {
@@ -165,7 +169,7 @@
   },
   "estate": {
     "parity": 109222,
-    "assertions": 2043,
+    "assertions": 2137,
     "baselines": 78
   }
 }

@@ -2,6 +2,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "LayerLoader.h"
+#include "FactoryPatches.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <cmath>
 #include <cstring>
@@ -108,6 +109,41 @@ void PallbearerAudioProcessor::pushParameters()
     }
     const float tn = p.tone;
     if (tn != lastTone) { core->recalcTone(); lastTone = tn; }
+}
+
+/* ---- the factory programs ----------------------------------------------- */
+int PallbearerAudioProcessor::getNumPrograms()
+{
+    return 1 + factory::kNumPatches;        // Init, then the factory file
+}
+
+const juce::String PallbearerAudioProcessor::getProgramName(int index)
+{
+    if (index == 0) return "Init";
+    if (index >= 1 && index <= factory::kNumPatches)
+        return juce::String::fromUTF8(factory::kPatches[index - 1].name);
+    return {};
+}
+
+void PallbearerAudioProcessor::setCurrentProgram(int index)
+{
+    /* An index off the list is ignored, never clamped onto a neighbour: a
+       host asking for program 40 of 10 has made a mistake, and answering
+       with some other sound would hide it. */
+    if (index < 0 || index >= getNumPrograms()) return;
+    if (index == 0) {
+        for (auto* prm : getParameters())
+            if (auto* r = dynamic_cast<juce::RangedAudioParameter*>(prm))
+                r->setValueNotifyingHost(r->getDefaultValue());
+    } else {
+        const auto& fp = factory::kPatches[index - 1];
+        for (int i = 0; i < factory::kNumParams; ++i) {
+            auto* prm = apvts.getParameter(fp.values[i].id);
+            jassert(prm != nullptr);    // FactoryPatches.h and Parameters.h disagree
+            if (prm) prm->setValueNotifyingHost(prm->convertTo0to1((float)fp.values[i].value));
+        }
+    }
+    currentProgram = index;
 }
 
 void PallbearerAudioProcessor::handleMidi(const juce::MidiMessage& m)
@@ -220,6 +256,11 @@ void PallbearerAudioProcessor::getStateInformation(juce::MemoryBlock& dest)
         state.appendChild(t, nullptr);
         version = 2;
     }
+    /* Which program the session was on, so a host's menu reopens showing
+       it. Only a label: the parameters saved above are the sound, and a
+       reopen never re-applies the program over them. Not a format change,
+       so the version stamp does not move: an older build reads past it. */
+    state.setProperty("program", currentProgram, nullptr);
     state.setProperty("pallbearerVersion", version, nullptr);
     state.setProperty("coreVersion", juce::String(pallbearer::VERSION), nullptr);
     if (auto xml = state.createXml()) copyXmlToBinary(*xml, dest);
@@ -264,6 +305,8 @@ void PallbearerAudioProcessor::setStateInformation(const void* data, int size)
     if (!restored.empty() && !layerIsPlayable(restored, lsr, lroot)) restored.clear();
     setAttackLayer(std::move(restored), lsr, lroot);
 
+    const int prog = (int)tree.getProperty("program", 0);
+    currentProgram = (prog >= 0 && prog < getNumPrograms()) ? prog : 0;
     apvts.replaceState(tree);
     lastTuningIdx = lastBodyF = lastBodyQ = lastWood = -1.f;
     lastCoilF = lastCoilQ = lastTone = -1.f;

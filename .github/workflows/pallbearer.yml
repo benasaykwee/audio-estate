@@ -69,6 +69,15 @@ jobs:
       - name: Plugin parameter parity (no compiler needed)
         run: node tests/pallbearer_plugin_test.js
 
+      # ADDED 2026-12-12. The patch library: patches/factory.json read by the
+      # page and compiled into the plugin's programs, plus a person's own
+      # patches in localStorage and in files. Mostly hostile input, because
+      # a library file is the second door a stranger's values come through.
+      # The plugin's half is in the step above (FactoryPatches.h held to the
+      # JSON) and in the session-state test in the macOS job.
+      - name: Patch library (factory file, import, user store)
+        run: node tests/pallbearer_library_test.js
+
       - name: Regression (byte-stable baselines)
         run: node tests/pallbearer_regression.js
 
@@ -78,7 +87,9 @@ jobs:
       - name: Underworld handoff
         run: node tests/underworld_handoff.js
 
-      - name: Sync is current (embed byte-identical)
+      # Since 2026-12-12 this also covers the patch library: the library and
+      # factory embeds in the page, and FactoryPatches.h for the plugin.
+      - name: Sync is current (embeds and FactoryPatches.h byte-identical)
         run: node pallbearer_sync.js --check
 
       # Emit, then prove it did not move — the same shape as the gate itself.

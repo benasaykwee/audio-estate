@@ -137,6 +137,15 @@
 <section>
   <h2>The hands</h2>
   <div class="bar" id="presets"></div>
+  <div class="bar" id="userBar">
+    <select id="userSel" aria-label="Your patches" style="width:auto;min-width:240px"></select>
+    <button id="userSave">Save as…</button>
+    <button id="userRename">Rename</button>
+    <button id="userDelete">Delete</button>
+    <button id="userExport">Export library</button>
+    <button id="userImport">Import…</button>
+    <input type="file" id="userFile" accept=".json,application/json" style="display:none">
+  </div>
   <div class="keys" id="keys"></div>
   <div class="status">Computer keys <b>Z S X D C V G B H N J M</b> play too, and the P-155 works once MIDI is connected.</div>
 </section>
@@ -184,8 +193,9 @@
 </div>
 
 <!-- ================================================================
-     THE EMBED. Order is load-bearing (LAW 4): nm-src then core-src.
-     Both blocks are written by pallbearer_sync.js — do not hand-edit.
+     THE EMBED. Order is load-bearing (LAW 4): nm-src then core-src, then
+     library-src, which calls the core. Every block is written by
+     pallbearer_sync.js — do not hand-edit.
      ================================================================ -->
 <script type="text/plain" id="nm-src">/* ============================================================
    necromath — portable transcendentals, shared DSP substrate
@@ -1674,6 +1684,332 @@ if (typeof registerProcessor === 'function' && typeof AudioWorkletProcessor === 
   registerProcessor('pallbearer', PallbearerProcessor);
 }
 </script>
+<!-- THE PATCH LIBRARY. Both blocks are written by pallbearer_sync.js from
+     pallbearer_library.js and patches/factory.json. Do not hand-edit. -->
+<script type="text/plain" id="library-src">/* ===================================================================
+   PALLBEARER — the patch library
+   pallbearer_library.js
+
+   The factory voices used to live in pallbearer.html as a literal, which
+   meant the plugin had none and a person's own patches had nowhere to go.
+   Now there is one file of factory patches, patches/factory.json, and two
+   readers of it:
+
+     the browser   pallbearer_sync.js embeds the JSON and this file into
+                   pallbearer.html, which reads both at load
+     the plugin    pallbearer_sync.js writes FactoryPatches.h from the same
+                   JSON, and the processor offers it to the host as programs
+
+   This file is everything the browser does with a library that is not
+   drawing buttons: reading one (the factory, a file somebody hands it,
+   whatever is in localStorage), writing one, and keeping a person's own
+   patches. It has no DOM in it, so tests/pallbearer_library_test.js runs it
+   under Node against the real core.
+
+   ONE RULE, kept everywhere below: anything that arrives from outside this
+   page (a file, localStorage, a link) goes through the core's sanitize(),
+   and anything sanitize() had to change is said out loud through
+   sanitizeReport()/describeReport(), the same importer the #p= link uses.
+   A patch is never trusted because of where it was found. localStorage is
+   outside too: another page on the same origin, an extension, or an older
+   build of this page can all have written to it.
+
+   No transcendentals (LAW 2 is not engaged), no closing script tag (LAW 3,
+   checked by the sync), and every numeric guard is isFinite (LAW 5).
+   =================================================================== */
+
+var PBLib = (function () {
+  'use strict';
+
+  /* The core is found the way the page and Node each provide it: a global
+     in the browser (the core-src embed is evaluated first), require() in
+     Node. Looked up when called, never captured at load, so the order the
+     page evaluates its embeds in cannot leave this holding nothing. */
+  function core() {
+    if (typeof PB !== 'undefined' && PB && PB.sanitize) return PB;
+    if (typeof require === 'function') return require('./pallbearer_core.js');
+    throw new Error('PALLBEARER core not loaded');
+  }
+
+  var FORMAT = 'pallbearer-patch-library';
+  var VERSION = 1;
+  var MAX_NAME = 48;          // a button label, not an essay
+  var MAX_PATCHES = 256;      // a file with more is somebody else's problem
+  var MAX_TEXT = 1 << 20;     // 1 MiB of JSON is ~3,000 patches; refuse past it
+  var STORE_KEY = 'pallbearer.userPatches.v1';
+
+  /* A name is shown on a button and in a list, and it is written into a
+     JSON file and a C++ header. So: a string, no control characters, no
+     angle brackets (the status line writes markup; every caller escapes
+     too, so this is the second lock, not the only one), runs of
+     whitespace folded, trimmed, cut to MAX_NAME. Returns '' when nothing
+     usable is left, and the caller decides what that means. */
+  function cleanName(s) {
+    if (typeof s !== 'string') return '';
+    var t = s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029<>]/g, ' ')
+             .replace(/\s+/g, ' ').trim();
+    if (t.length > MAX_NAME) t = t.slice(0, MAX_NAME).trim();
+    return t;
+  }
+
+  function sameName(a, b) { return a.toLowerCase() === b.toLowerCase(); }
+
+  /* The parameters that differ from the defaults, and only those. This is
+     what a file and localStorage hold, the same shape the factory file and
+     a #p= link use: a parameter left out means its default. */
+  function delta(patch) {
+    var P = core(), full = P.sanitize(patch), def = P.defaults(), out = {};
+    for (var i = 0; i < P.PARAMS.length; i++) {
+      var id = P.PARAMS[i].id;
+      if (full[id] !== def[id]) out[id] = full[id];
+    }
+    return out;
+  }
+
+  /* One entry of a library, read with suspicion. Returns
+     { entry: {name, patch} | null, note: '' | sentence }. `patch` is always
+     the FULL sanitized patch, so whoever plays it needs nothing else. */
+  function readEntry(e, i) {
+    var P = core();
+    if (!e || typeof e !== 'object' || Array.isArray(e))
+      return { entry: null, note: 'entry ' + (i + 1) + ' is not a patch, skipped' };
+    var name = cleanName(e.name) || ('Untitled ' + (i + 1));
+    if (!e.patch || typeof e.patch !== 'object' || Array.isArray(e.patch))
+      return { entry: null, note: '"' + name + '" carries no patch, skipped' };
+    var rep = P.sanitizeReport(e.patch);
+    return { entry: { name: name, patch: rep.patch },
+             note: rep.clean ? '' : '"' + name + '": ' + P.describeReport(rep).replace(/\.$/, '') };
+  }
+
+  /* Names must be unique (case aside) inside a library, because a person
+     picks a patch by name. A second "Slap" becomes "Slap (2)". */
+  function uniqueName(name, taken) {
+    var clash = function (n) {
+      for (var i = 0; i < taken.length; i++) if (sameName(taken[i], n)) return true;
+      return false;
+    };
+    if (!clash(name)) return name;
+    for (var k = 2; k < 10000; k++) {
+      var suffix = ' (' + k + ')';
+      var cand = name.slice(0, MAX_NAME - suffix.length).trim() + suffix;
+      if (!clash(cand)) return cand;
+    }
+    return name + ' ' + taken.length;   // unreachable in practice
+  }
+
+  /* readLibrary(obj): accept a library object, or the single-patch file the
+     page has always exported ({instrument, version, patch}). Returns
+       { ok, patches: [{name, patch}], notes: [sentences], error }
+     `ok` false means nothing was taken and `error` says why. A library with
+     some bad entries still loads the good ones, and `notes` names the rest.
+     An unknown MAJOR version is refused rather than half-read, which is
+     the rule the #p= reader and the plugin's saved state already follow. */
+  function readLibrary(obj, fallbackName) {
+    var r = { ok: false, patches: [], notes: [], error: '' };
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+      r.error = 'that is not a PALLBEARER patch file'; return r;
+    }
+    var list;
+    if (obj.format === FORMAT) {
+      var v = Number(obj.version);
+      if (!isFinite(v) || Math.floor(v) !== VERSION) {
+        r.error = 'that library is format version ' + String(obj.version).slice(0, 12) +
+                  ', which this build does not know how to read';
+        return r;
+      }
+      if (!Array.isArray(obj.patches)) { r.error = 'that library has no list of patches'; return r; }
+      list = obj.patches;
+    } else if (obj.instrument === 'PALLBEARER' && obj.patch && typeof obj.patch === 'object') {
+      list = [{ name: (typeof obj.name === 'string' && obj.name) || fallbackName || 'Imported patch',
+                patch: obj.patch }];
+    } else {
+      r.error = 'that is not a PALLBEARER patch file'; return r;
+    }
+    if (list.length > MAX_PATCHES) {
+      r.notes.push('only the first ' + MAX_PATCHES + ' of ' + list.length + ' patches were read');
+      list = list.slice(0, MAX_PATCHES);
+    }
+    var taken = [];
+    for (var i = 0; i < list.length; i++) {
+      var got = readEntry(list[i], i);
+      if (got.note) r.notes.push(got.note);
+      if (!got.entry) continue;
+      var n = uniqueName(got.entry.name, taken);
+      if (n !== got.entry.name) r.notes.push('"' + got.entry.name + '" appears twice, the second is "' + n + '"');
+      got.entry.name = n;
+      taken.push(n);
+      r.patches.push(got.entry);
+    }
+    r.ok = true;
+    return r;
+  }
+
+  /* The same, from text: what a dropped or chosen file gives. Refuses a
+     file past MAX_TEXT before parsing it, so a huge file cannot stall the
+     page inside JSON.parse. */
+  function readLibraryText(text, fallbackName) {
+    if (typeof text !== 'string') return { ok: false, patches: [], notes: [], error: 'that file could not be read as text' };
+    if (text.length > MAX_TEXT) return { ok: false, patches: [], notes: [], error: 'that file is too large to be a patch library' };
+    var obj;
+    try { obj = JSON.parse(text); } catch (e) {
+      return { ok: false, patches: [], notes: [], error: 'that file is not valid JSON' };
+    }
+    return readLibrary(obj, fallbackName);
+  }
+
+  /* writeLibrary: the file Export writes, and what localStorage holds.
+     Deltas, not full patches, so a patch saved today still means "the
+     default" for a parameter added tomorrow, exactly as a link does. */
+  function writeLibrary(patches) {
+    var out = [];
+    for (var i = 0; i < patches.length; i++)
+      out.push({ name: cleanName(patches[i].name) || ('Untitled ' + (i + 1)), patch: delta(patches[i].patch) });
+    return { format: FORMAT, version: VERSION, instrument: 'PALLBEARER',
+             coreVersion: core().VERSION, patches: out };
+  }
+
+  /* -------------------------------------------------------------------
+     THE USER STORE. A person's own patches, in any object with getItem and
+     setItem (localStorage in the page, a plain stub in the tests). Every
+     read goes back through readLibrary, so a tampered or half-written
+     entry is sanitized or dropped and never reaches the core as it was.
+     Every write is caught: a full or disabled storage says so and changes
+     nothing, rather than throwing into a click handler.
+
+     `reserved` is the list of factory names. A user patch may not take one,
+     because the page offers both side by side and two buttons with the
+     same word on them that play different things is a trap.
+     ------------------------------------------------------------------- */
+  function createStore(storage, reserved, key) {
+    key = key || STORE_KEY;
+    reserved = (reserved || []).slice();
+
+    function load() {
+      var raw = null;
+      try { raw = storage ? storage.getItem(key) : null; } catch (e) { raw = null; }
+      if (raw === null || raw === undefined || raw === '') return { patches: [], notes: [] };
+      var got = readLibraryText(String(raw));
+      if (!got.ok) return { patches: [], notes: ['the saved patches could not be read (' + got.error + '); nothing was loaded'] };
+      return { patches: got.patches, notes: got.notes };
+    }
+    function store(patches) {
+      try { storage.setItem(key, JSON.stringify(writeLibrary(patches))); return ''; }
+      catch (e) { return 'the browser refused to store it (' + (e && e.name ? e.name : 'storage error') + ')'; }
+    }
+    function find(patches, name) {
+      for (var i = 0; i < patches.length; i++) if (sameName(patches[i].name, name)) return i;
+      return -1;
+    }
+    function isReserved(name) {
+      for (var i = 0; i < reserved.length; i++) if (sameName(reserved[i], name)) return true;
+      return false;
+    }
+
+    return {
+      key: key,
+      list: function () { return load().patches; },
+      notes: function () { return load().notes; },
+      get: function (name) {
+        var ps = load().patches, i = find(ps, cleanName(name));
+        return i < 0 ? null : ps[i];
+      },
+      /* save over a patch of the same name if there is one; the page asks
+         first. Returns { ok, name, replaced, error }. */
+      save: function (name, patch) {
+        var n = cleanName(name);
+        if (!n) return { ok: false, error: 'a patch needs a name' };
+        if (isReserved(n)) return { ok: false, error: '"' + n + '" is a factory patch; pick another name' };
+        var ps = load().patches, i = find(ps, n);
+        if (i < 0 && ps.length >= MAX_PATCHES) return { ok: false, error: 'the library is full (' + MAX_PATCHES + ' patches)' };
+        var entry = { name: n, patch: core().sanitize(patch) };
+        if (i >= 0) ps[i] = entry; else ps.push(entry);
+        var err = store(ps);
+        return err ? { ok: false, error: err } : { ok: true, name: n, replaced: i >= 0 };
+      },
+      rename: function (from, to) {
+        var a = cleanName(from), b = cleanName(to);
+        if (!b) return { ok: false, error: 'a patch needs a name' };
+        if (isReserved(b)) return { ok: false, error: '"' + b + '" is a factory patch; pick another name' };
+        var ps = load().patches, i = find(ps, a);
+        if (i < 0) return { ok: false, error: 'there is no patch called "' + a + '"' };
+        var j = find(ps, b);
+        if (j >= 0 && j !== i) return { ok: false, error: 'there is already a patch called "' + ps[j].name + '"' };
+        ps[i] = { name: b, patch: ps[i].patch };
+        var err = store(ps);
+        return err ? { ok: false, error: err } : { ok: true, name: b };
+      },
+      remove: function (name) {
+        var ps = load().patches, i = find(ps, cleanName(name));
+        if (i < 0) return { ok: false, error: 'there is no patch called "' + cleanName(name) + '"' };
+        ps.splice(i, 1);
+        var err = store(ps);
+        return err ? { ok: false, error: err } : { ok: true };
+      },
+      /* Add everything a file brought, renaming on a clash rather than
+         overwriting: an import never destroys a patch somebody already had.
+         `incoming` is readLibrary's `patches`, already sanitized. */
+      merge: function (incoming) {
+        var ps = load().patches, taken = reserved.concat(ps.map(function (p) { return p.name; }));
+        var added = [], notes = [];
+        for (var i = 0; i < incoming.length; i++) {
+          if (ps.length >= MAX_PATCHES) { notes.push('the library is full; ' + (incoming.length - i) + ' not added'); break; }
+          var n = uniqueName(cleanName(incoming[i].name) || 'Imported patch', taken);
+          if (n !== incoming[i].name) notes.push('"' + incoming[i].name + '" was already taken, so it is "' + n + '"');
+          ps.push({ name: n, patch: core().sanitize(incoming[i].patch) });
+          taken.push(n); added.push(n);
+        }
+        var err = store(ps);
+        return err ? { ok: false, error: err, added: [], notes: notes } : { ok: true, added: added, notes: notes };
+      },
+      exportLibrary: function () { return writeLibrary(load().patches); }
+    };
+  }
+
+  return {
+    FORMAT: FORMAT,
+    VERSION: VERSION,
+    MAX_NAME: MAX_NAME,
+    MAX_PATCHES: MAX_PATCHES,
+    MAX_TEXT: MAX_TEXT,
+    STORE_KEY: STORE_KEY,
+    cleanName: cleanName,
+    delta: delta,
+    readLibrary: readLibrary,
+    readLibraryText: readLibraryText,
+    writeLibrary: writeLibrary,
+    createStore: createStore
+  };
+})();
+
+if (typeof module !== 'undefined' && module.exports) module.exports = PBLib;
+</script>
+<script type="text/plain" id="factory-src">{
+  "format": "pallbearer-patch-library",
+  "version": 1,
+  "instrument": "PALLBEARER",
+  "note": "Factory patches. Each patch is a DELTA from the core defaults: a parameter left out means its default. Read by pallbearer.html (embedded by pallbearer_sync.js) and compiled into the plugin as pallbearer-juce/Source/FactoryPatches.h (written by the same script). Edit this file, then run node pallbearer_sync.js.",
+  "patches": [
+    { "name": "Precision",
+      "patch": {"tuning": "standard-4", "style": "finger", "pickupA": 0.25, "pickupB": 0.25, "pickupMix": 0.5, "pluckPos": 0.14, "damping": 0.34, "inharm": 0.42, "decay": 4.2, "bodyFreq": 88, "bodyMix": 0.34, "tone": 2600, "drive": 0.14, "hardness": 0.4} },
+    { "name": "Jazz (both on)",
+      "patch": {"tuning": "standard-4", "style": "finger", "pickupA": 0.09, "pickupB": 0.24, "pickupMix": 0.5, "pluckPos": 0.11, "damping": 0.24, "inharm": 0.32, "decay": 5.2, "bodyFreq": 96, "bodyMix": 0.24, "tone": 4200, "drive": 0.08, "hardness": 0.46} },
+    { "name": "Bridge & bright",
+      "patch": {"style": "pick", "pickupA": 0.06, "pickupMix": 0, "pluckPos": 0.06, "damping": 0.16, "inharm": 0.3, "decay": 4, "tone": 6500, "drive": 0.2, "hardness": 0.75, "bodyMix": 0.18} },
+    { "name": "Flatwound thump",
+      "patch": {"style": "thumb", "pickupA": 0.22, "pickupMix": 0.2, "pluckPos": 0.24, "damping": 0.62, "inharm": 0.48, "decay": 2.4, "tone": 1500, "drive": 0.1, "hardness": 0.2, "bodyFreq": 78, "bodyMix": 0.42} },
+    { "name": "Slap",
+      "patch": {"style": "slap", "pickupA": 0.08, "pickupB": 0.26, "pickupMix": 0.5, "pluckPos": 0.05, "damping": 0.1, "inharm": 0.26, "decay": 5, "tone": 8000, "drive": 0.22, "hardness": 0.9, "bodyMix": 0.2} },
+    { "name": "Fretless",
+      "patch": {"style": "finger", "pickupA": 0.13, "pickupB": 0.28, "pickupMix": 0.6, "pluckPos": 0.17, "damping": 0.3, "inharm": 0.2, "decay": 6.5, "glide": 0.09, "tone": 3000, "drive": 0.06, "bodyMix": 0.38} },
+    { "name": "Upright-ish",
+      "patch": {"tuning": "standard-4", "style": "finger", "pickupA": 0.3, "pickupMix": 0, "pluckPos": 0.3, "damping": 0.66, "inharm": 0.12, "decay": 1.9, "bodyFreq": 68, "bodyQ": 5.5, "bodyMix": 0.62, "tone": 1200, "drive": 0.04, "hardness": 0.15, "relDamp": 0.05} },
+    { "name": "Palm-muted",
+      "patch": {"style": "muted", "pickupA": 0.12, "pickupMix": 0.3, "pluckPos": 0.08, "damping": 0.55, "decay": 1.1, "tone": 2200, "drive": 0.16, "hardness": 0.55, "relDamp": 0.03} },
+    { "name": "Five-string sub",
+      "patch": {"tuning": "standard-5", "style": "finger", "pickupA": 0.14, "pickupB": 0.27, "pickupMix": 0.45, "pluckPos": 0.12, "damping": 0.3, "inharm": 0.55, "decay": 5.5, "bodyFreq": 62, "bodyMix": 0.4, "tone": 2400, "drive": 0.1} }
+  ]
+}
+</script>
 
 <script>
 (function () {
@@ -1685,7 +2021,9 @@ if (typeof registerProcessor === 'function' && typeof AudioWorkletProcessor === 
   // Bring NM and PB into this page. Indirect eval so declarations land globally.
   (0, eval)(nmSrc);
   (0, eval)(coreSrc);
+  (0, eval)(document.getElementById('library-src').textContent);
   var PBm = window.PB;
+  var PBLib = window.PBLib;
 
   var ctx = null, node = null, analyser = null, midi = null;
   var pending = {};                       // params set before the node exists
@@ -1882,37 +2220,130 @@ if (typeof registerProcessor === 'function' && typeof AudioWorkletProcessor === 
   // ---------------------------------------------------------------
   // presets — the classic voices, reached only through real parameters
   // ---------------------------------------------------------------
-  var PRESETS = {
-    'Precision': { tuning: 'standard-4', style: 'finger', pickupA: 0.25, pickupB: 0.25, pickupMix: 0.5,
-      pluckPos: 0.14, damping: 0.34, inharm: 0.42, decay: 4.2, bodyFreq: 88, bodyMix: 0.34,
-      tone: 2600, drive: 0.14, hardness: 0.40 },
-    'Jazz (both on)': { tuning: 'standard-4', style: 'finger', pickupA: 0.09, pickupB: 0.24, pickupMix: 0.5,
-      pluckPos: 0.11, damping: 0.24, inharm: 0.32, decay: 5.2, bodyFreq: 96, bodyMix: 0.24,
-      tone: 4200, drive: 0.08, hardness: 0.46 },
-    'Bridge & bright': { style: 'pick', pickupA: 0.06, pickupMix: 0, pluckPos: 0.06, damping: 0.16,
-      inharm: 0.30, decay: 4.0, tone: 6500, drive: 0.20, hardness: 0.75, bodyMix: 0.18 },
-    'Flatwound thump': { style: 'thumb', pickupA: 0.22, pickupMix: 0.2, pluckPos: 0.24, damping: 0.62,
-      inharm: 0.48, decay: 2.4, tone: 1500, drive: 0.10, hardness: 0.20, bodyFreq: 78, bodyMix: 0.42 },
-    'Slap': { style: 'slap', pickupA: 0.08, pickupB: 0.26, pickupMix: 0.5, pluckPos: 0.05, damping: 0.10,
-      inharm: 0.26, decay: 5.0, tone: 8000, drive: 0.22, hardness: 0.90, bodyMix: 0.20 },
-    'Fretless': { style: 'finger', pickupA: 0.13, pickupB: 0.28, pickupMix: 0.6, pluckPos: 0.17,
-      damping: 0.30, inharm: 0.20, decay: 6.5, glide: 0.09, tone: 3000, drive: 0.06, bodyMix: 0.38 },
-    'Upright-ish': { tuning: 'standard-4', style: 'finger', pickupA: 0.30, pickupMix: 0, pluckPos: 0.30,
-      damping: 0.66, inharm: 0.12, decay: 1.9, bodyFreq: 68, bodyQ: 5.5, bodyMix: 0.62,
-      tone: 1200, drive: 0.04, hardness: 0.15, relDamp: 0.05 },
-    'Palm-muted': { style: 'muted', pickupA: 0.12, pickupMix: 0.3, pluckPos: 0.08, damping: 0.55,
-      decay: 1.1, tone: 2200, drive: 0.16, hardness: 0.55, relDamp: 0.03 },
-    'Five-string sub': { tuning: 'standard-5', style: 'finger', pickupA: 0.14, pickupB: 0.27, pickupMix: 0.45,
-      pluckPos: 0.12, damping: 0.30, inharm: 0.55, decay: 5.5, bodyFreq: 62, bodyMix: 0.40,
-      tone: 2400, drive: 0.10 }
-  };
-  function applyPreset(name) {
-    var p = PRESETS[name];
-    if (!p) return;
-    patch = PBm.sanitize(Object.assign(PBm.defaults(), p));
+  /* Since 2026-12-12 the factory voices are DATA: patches/factory.json,
+     embedded in factory-src by pallbearer_sync.js, the same file the plugin
+     compiles into its host programs. It goes through PBLib.readLibrary like
+     any other library, so even the page's own factory file is sanitized on
+     the way in. A patch here is the full sanitized patch. */
+  var FACTORY = (function () {
+    var got;
+    try { got = PBLib.readLibraryText(document.getElementById('factory-src').textContent); }
+    catch (e) { got = { ok: false, patches: [], notes: [], error: e.message }; }
+    if (!got.ok) { say('The factory patches could not be read: ' + escapeText(got.error), true); return []; }
+    return got.patches;
+  })();
+  var userStore = PBLib.createStore((function () {
+    try { return window.localStorage; } catch (e) { return null; }
+  })(), FACTORY.map(function (p) { return p.name; }));
+
+  function escapeText(t) {
+    return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+  function usePatch(full, name) {
+    patch = PBm.sanitize(full);
     if (node) node.port.postMessage({ type: 'patch', patch: patch });
     buildBoard(); syncWidgets();
-    say('Loaded <b>' + name + '</b>.');
+    say('Loaded <b>' + escapeText(name) + '</b>.');
+  }
+  function markPreset(name) {
+    var host = document.getElementById('presets');
+    Array.prototype.forEach.call(host.children, function (c) { c.className = c.textContent === name ? 'on' : ''; });
+  }
+  function applyPreset(name) {
+    for (var i = 0; i < FACTORY.length; i++) {
+      if (FACTORY[i].name === name) { usePatch(FACTORY[i].patch, name); return true; }
+    }
+    return false;
+  }
+
+  // ---------------------------------------------------------------
+  // your patches — localStorage, and a JSON file in and out
+  // ---------------------------------------------------------------
+  function refreshUser(select) {
+    var sel = document.getElementById('userSel');
+    var list = userStore.list();
+    sel.innerHTML = '';
+    var head = document.createElement('option');
+    head.value = ''; head.textContent = list.length ? 'Your patches (' + list.length + ')' : 'Your patches: none saved yet';
+    sel.appendChild(head);
+    list.forEach(function (p) {
+      var o = document.createElement('option');
+      o.value = p.name; o.textContent = p.name;        // textContent: a name is never markup
+      sel.appendChild(o);
+    });
+    sel.value = select || '';
+    if (sel.value !== (select || '')) sel.value = '';
+  }
+  function chosenUser() { return document.getElementById('userSel').value; }
+  function notesSentence(notes) {
+    if (!notes.length) return '';
+    var shown = notes.slice(0, 3).join('; ') + (notes.length > 3 ? '; and ' + (notes.length - 3) + ' more' : '');
+    return ' ' + escapeText(shown.charAt(0).toUpperCase() + shown.slice(1)) + '.';
+  }
+  function buildUserBar() {
+    var sel = document.getElementById('userSel');
+    sel.onchange = function () {
+      var p = sel.value && userStore.get(sel.value);
+      if (p) { usePatch(p.patch, p.name); markPreset(''); }
+    };
+    document.getElementById('userSave').onclick = function () {
+      var suggest = chosenUser() || '';
+      var name = window.prompt('Save the current sound as:', suggest);
+      if (name === null) return;
+      var clean = PBLib.cleanName(name);
+      if (clean && userStore.get(clean) && !window.confirm('Replace your patch "' + userStore.get(clean).name + '"?')) return;
+      var r = userStore.save(name, patch);
+      if (!r.ok) { say('Not saved: ' + escapeText(r.error) + '.', true); return; }
+      refreshUser(r.name); markPreset('');
+      say((r.replaced ? 'Replaced' : 'Saved') + ' <b>' + escapeText(r.name) + '</b> in this browser.');
+    };
+    document.getElementById('userRename').onclick = function () {
+      var from = chosenUser();
+      if (!from) { say('Choose one of your patches to rename first.', true); return; }
+      var to = window.prompt('Rename "' + from + '" to:', from);
+      if (to === null) return;
+      var r = userStore.rename(from, to);
+      if (!r.ok) { say('Not renamed: ' + escapeText(r.error) + '.', true); return; }
+      refreshUser(r.name);
+      say('Renamed to <b>' + escapeText(r.name) + '</b>.');
+    };
+    document.getElementById('userDelete').onclick = function () {
+      var name = chosenUser();
+      if (!name) { say('Choose one of your patches to delete first.', true); return; }
+      if (!window.confirm('Delete your patch "' + name + '"? Export the library first if you might want it back.')) return;
+      var r = userStore.remove(name);
+      if (!r.ok) { say('Not deleted: ' + escapeText(r.error) + '.', true); return; }
+      refreshUser('');
+      say('Deleted <b>' + escapeText(name) + '</b>.');
+    };
+    document.getElementById('userExport').onclick = function () {
+      var lib = userStore.exportLibrary();
+      if (!lib.patches.length) { say('There are no saved patches to export yet. Save one first.', true); return; }
+      download(new Blob([JSON.stringify(lib, null, 2)], { type: 'application/json' }), 'pallbearer-library.json');
+      say('Exported ' + lib.patches.length + ' patch' + (lib.patches.length === 1 ? '' : 'es') + '.');
+    };
+    var file = document.getElementById('userFile');
+    document.getElementById('userImport').onclick = function () { file.value = ''; file.click(); };
+    file.onchange = function () {
+      var f = file.files && file.files[0];
+      if (!f) return;
+      if (f.size > PBLib.MAX_TEXT) { say('Not imported: that file is too large to be a patch library.', true); return; }
+      var base = PBLib.cleanName(String(f.name).replace(/\.json$/i, '')) || 'Imported patch';
+      f.text().then(function (text) {
+        var got = PBLib.readLibraryText(text, base);
+        if (!got.ok) { say('Not imported: ' + escapeText(got.error) + '.', true); return; }
+        if (!got.patches.length) { say('That file held no usable patches.' + notesSentence(got.notes), true); return; }
+        var m = userStore.merge(got.patches);
+        if (!m.ok) { say('Not imported: ' + escapeText(m.error) + '.', true); return; }
+        refreshUser(m.added.length === 1 ? m.added[0] : '');
+        var notes = got.notes.concat(m.notes);
+        say('Imported ' + m.added.length + ' patch' + (m.added.length === 1 ? '' : 'es') + ' into your library.' +
+            (notes.length ? ' Not everything was clean:' + notesSentence(notes) : ''), notes.length > 0);
+      }).catch(function (e) { say('Not imported: the file could not be read.', true); });
+    };
+    refreshUser('');
+    var stored = userStore.notes();
+    if (stored.length) say('Your saved patches were not all clean.' + notesSentence(stored), true);
   }
 
   // ---------------------------------------------------------------
@@ -1964,13 +2395,13 @@ if (typeof registerProcessor === 'function' && typeof AudioWorkletProcessor === 
   }
   function buildPresets() {
     var host = document.getElementById('presets');
-    Object.keys(PRESETS).forEach(function (n) {
+    FACTORY.forEach(function (p) {
       var b = document.createElement('button');
-      b.textContent = n;
+      b.textContent = p.name;
       b.onclick = function () {
-        applyPreset(n);
-        Array.prototype.forEach.call(host.children, function (c) { c.className = ''; });
-        b.className = 'on';
+        applyPreset(p.name);
+        markPreset(p.name);
+        document.getElementById('userSel').value = '';
       };
       host.appendChild(b);
     });
@@ -2254,11 +2685,11 @@ if (typeof registerProcessor === 'function' && typeof AudioWorkletProcessor === 
              { type: 'application/json' }), 'pallbearer-patch.json');
   };
 
-  buildBoard(); buildControls(); buildPresets(); buildKeys();
+  buildBoard(); buildControls(); buildPresets(); buildUserBar(); buildKeys();
   // a shared link takes precedence over the instrument's own opening voice
-  if (!loadPatchFromHash()) {
-    applyPreset('Precision');
-    document.getElementById('presets').firstChild.className = 'on';
+  if (!loadPatchFromHash() && FACTORY.length) {
+    var opening = applyPreset('Precision') ? 'Precision' : (applyPreset(FACTORY[0].name), FACTORY[0].name);
+    markPreset(opening);
   }
 })();
 </script>

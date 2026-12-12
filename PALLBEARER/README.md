@@ -43,11 +43,15 @@ bass read as *played* is not the string model, it is the decision about which st
 | `pallbearer_core.js` | The DSP. **Single source of truth.** |
 | `pallbearer-juce/Source/PallbearerCore.h` | The C++ twin. Follows the JS, never leads it. |
 | `pallbearer.html` | The test bed. Self-contained — carries a verbatim copy of NM + core. |
-| `pallbearer_sync.js` | Writes that copy. `--check` verifies it and exits 1 on drift. |
+| `pallbearer_sync.js` | Writes that copy, and every other derived copy below. `--check` verifies them all and exits 1 on drift. |
+| `patches/factory.json` | **The factory patches.** The one place the nine voices live. Each is a delta from the defaults. |
+| `pallbearer_library.js` | Reading and writing patch libraries, and a person's own patches in localStorage. No DOM; embedded in the page by the sync. |
+| `pallbearer-juce/Source/FactoryPatches.h` | The factory file for the plugin, **generated** by the sync. The host's programs. |
 | `pallbearer-juce/` | The plugin: CMake, `Parameters.h`, processor, editor. First build happens on CI. |
 | `pallbearer_test.js` | The harness. **<!--c:pallbearer.pallbearer_test-->240<!--/c--> checks.** |
 | `tests/parity_emit.js` · `tests/core_parity.cpp` | The parity gate. **<!--c:pallbearer.parity-->14,275<!--/c--> checks, bit-exact.** |
-| `tests/pallbearer_plugin_test.js` | **<!--c:pallbearer.pallbearer_plugin_test-->47<!--/c--> checks** that the DAW parameter list matches the core. |
+| `tests/pallbearer_plugin_test.js` | **<!--c:pallbearer.pallbearer_plugin_test-->60<!--/c--> checks** that the DAW parameter list matches the core, and that the plugin's factory programs are the JSON's. |
+| `tests/pallbearer_library_test.js` | **<!--c:pallbearer.pallbearer_library_test-->81<!--/c--> checks** on the patch library: the factory file, hostile imports, the user store. |
 | `tests/pallbearer_regression.js` | **<!--c:pallbearer.baselines-->22<!--/c--> byte-stable baselines:** eleven phrases, and a twin of each with drive at 0. |
 | `tests/pallbearer_fuzz.js` | **94,241 hostile cases.** |
 | `tests/pallbearer_cpu.js` | Cost gate. Ratios, minimum-of-seven, 50% tolerance. |
@@ -58,11 +62,13 @@ bass read as *played* is not the string model, it is the decision about which st
 ```
 node pallbearer_test.js                    # the harness
 node tests/pallbearer_plugin_test.js       # DAW parameter list vs the core
+node tests/pallbearer_library_test.js      # the patch library
 node tests/pallbearer_regression.js        # byte-stable baselines  (--bless to re-record)
 node tests/pallbearer_fuzz.js              # hostile input
 node tests/pallbearer_cpu.js               # cost gate            (--bless to re-record)
 node tests/underworld_handoff.js           # the seam into AUTOPSY/RIGOR/CASKET
-node pallbearer_sync.js --check            # verify the embed
+node pallbearer_sync.js                    # after editing patches/factory.json or the library
+node pallbearer_sync.js --check            # verify the embeds and FactoryPatches.h
 node tools/build_report.js                 # run everything, write THE_CARRY.html
 
 # the parity gate — LAW 1, always
@@ -125,6 +131,15 @@ PALLBEARER is standalone but speaks to the rest of the estate.
   Underworld, which chains AUTOPSY → RIGOR → CASKET.
 - **Out, as a patch** — *Export patch* writes `{instrument, version, patch}`. The patch
   is the flat sanitised parameter object, which is also the unit `setPatch` accepts.
+- **Patches, in and out (2026-12-12)** — the page keeps a person's own patches in
+  `localStorage` (**Save as**, **Rename**, **Delete**) and writes and reads them as a
+  library file (**Export library**, **Import**). The file is
+  `{format: "pallbearer-patch-library", version: 1, patches: [{name, patch}]}`, each patch
+  a delta from the defaults; *Import* also takes the single-patch file *Export patch*
+  writes. Everything read from a file or from `localStorage` goes through `sanitize()`,
+  and what it had to change is said on the status line in `describeReport`'s words. An
+  import never overwrites: a name that is taken becomes "Name (2)", and a factory name
+  cannot be taken at all. A library from a future version is refused, not half-read.
 - **In** — `setAttackLayer({data, sr, root})` is the hybrid/sampled hook.
 - **In, with its mouth open:** `sanitizeReport(patch)` returns what `sanitize()` returns plus what it had to do to get there: keys it has never heard of, numbers it clamped, choices that were not on the list, values that were not numbers. `sanitize()` is unchanged. The `#p=` link reader calls it and says on the status line what it changed (`describeReport`), seen once in a browser with a deliberately bad link. CORONER's link gate holds the other end: every slip it sends must come back clean.
 - **Shared** — consumes `shared/necromath.js` (NM). Does **not** yet use ND; it has no
@@ -324,4 +339,15 @@ recorded, and it is not a step in `.github/workflows/pallbearer.yml` at all.
   curve was not touched and nothing was tuned by ear, because there was no ear.
 - **The core still calls itself 0.3** although every patch that uses drive now renders
   different bytes. Whether that is 0.4 is a call for Ben, not for a gate.
-- **No patch library.** Nine presets live in the HTML as a literal.
+- **The patch library exists (2026-12-12); the plugin's half has not been opened in a host.**
+  The nine voices moved out of the HTML literal into `patches/factory.json`. The page reads
+  it from an embed, and the plugin compiles it into `FactoryPatches.h` (both written by
+  `pallbearer_sync.js`, held by `--check`) and offers it as host programs: **Init** (every
+  parameter at its default, which is what a fresh instance is) and then the nine. Choosing
+  one sets every parameter through the host, so automation sees it, and the session
+  remembers which one it was on. The browser's nine patches were proved identical to the
+  literal they replaced, value for value. `tests/state_roundtrip.cpp` section IX drives the
+  programs through the real processor and holds every value to the JSON. NOT proven: a
+  host's preset menu showing them (auval exercised the AU preset calls, nobody has opened
+  Logic). Factory names cannot be renamed from a host, and user patches in the plugin are
+  the host's own preset files; there is no shared user library between page and plugin.
