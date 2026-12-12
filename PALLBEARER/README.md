@@ -343,8 +343,12 @@ the ratios are there.
   bass recording in a DAW are untested by ear or hand. The loader reads what JUCE's basic
   formats read (WAV, AIFF, FLAC, Ogg, and MP3 or AAC through CoreAudio on a Mac).
   The JS job still runs the text-level half in `tests/pallbearer_plugin_test.js`.
-  **That wiring was written on 2026-11-23 and has not yet run on a runner**: it was
-  validated by running the same three steps on a Mac, which is not the same thing.
+  **That wiring, written on 2026-11-23, has run on a runner (checked 2026-12-12).** It
+  first ran in run 47515588374 (2026-12-05, every step green; that log has since expired).
+  The logs that remain show the test built from `tests/state_roundtrip.cpp`, found, and
+  executed on the `macos-15-arm64` image: run 47917697194 (2026-12-07) and run
+  48161989476 (2026-12-08, `main`) both print `67 passed, 0 failed` from the binary
+  itself, not just a green step. No change to the workflow was needed.
 - **A save during a note is inaudible, as of 2026-11-23.** It was not: the audio thread
   tries the layer lock, and a block rendered while a save held it got no layer, which
   ends a sampled attack for good. The layer is now an immutable shared store; a save
