@@ -51,7 +51,7 @@ requires it to be correctly rounded, so the two already agree.
 ## The gates
 
 Every project that makes sound holds its C++ twin bit-exact against its JavaScript.
-<!--c:estate.parity-->109,222<!--/c--> parity checks across the four gates,
+<!--c:estate.parity-->109,244<!--/c--> parity checks across the four gates,
 plus <!--c:estate.assertions-->2,063<!--/c--> assertions and
 <!--c:estate.baselines-->78<!--/c--> byte-stable render baselines. The assertion
 total includes CORONER, which listens, has no twin yet, and so adds nothing to
@@ -66,7 +66,7 @@ date below is when the figure last *changed*, not when someone last looked.
 | | parity checks | last changed |
 |---|---|---|
 | AUTOPSY | <!--c:autopsy.parity-->9,292<!--/c--> | <!--c:autopsy.measured-->2026-08-16<!--/c--> |
-| RIGOR | <!--c:rigor.parity-->62,642<!--/c--> | <!--c:rigor.measured-->2026-09-08<!--/c--> |
+| RIGOR | <!--c:rigor.parity-->62,664<!--/c--> | <!--c:rigor.measured-->2026-12-13<!--/c--> |
 | CASKET | <!--c:casket.parity-->23,013<!--/c--> | <!--c:casket.measured-->2026-12-13<!--/c--> |
 | PALLBEARER | <!--c:pallbearer.parity-->14,275<!--/c--> | <!--c:pallbearer.measured-->2026-12-07<!--/c--> |
 

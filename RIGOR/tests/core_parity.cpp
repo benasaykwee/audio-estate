@@ -197,6 +197,23 @@ int main() {
                 std::snprintf(w, sizeof(w), "suggestThreshold r=%g g=%g", AT_R[i], AT_G[k]);
                 check(suggestThreshold(srcL.data(), EXP_N, AT_R[i], AT_G[k]), EXP_AT[p++], w);
             }
+        /* the static first guess on its own, then the rendered search under
+           two characters — mirrors parity_emit.js section 6 */
+        for (int i = 0; i < 6; i++)
+            for (int k = 0; k < 3; k++) {
+                std::snprintf(w, sizeof(w), "suggestThresholdStatic r=%g g=%g", AT_R[i], AT_G[k]);
+                check(suggestThresholdStatic(srcL.data(), EXP_N, AT_R[i], AT_G[k]), EXP_AT[p++], w);
+            }
+        State b0 = defaultState(); b0.style = SETTLING; b0.look = 2.0;
+        State b1 = defaultState(); b1.style = SPASM; b1.detOs = true; b1.scOn = true; b1.scHp = 150.0;
+        const State bases[2] = { sanitizeState(b0), sanitizeState(b1) };
+        static const double BR[2] = { 4, 20 };
+        for (int bi = 0; bi < 2; bi++)
+            for (int ri = 0; ri < 2; ri++) {
+                std::snprintf(w, sizeof(w), "suggestThreshold base=%d r=%g", bi, BR[ri]);
+                check(suggestThreshold(srcL.data(), EXP_N, BR[ri], -6.0, bases[bi], EXP_FS),
+                      EXP_AT[p++], w);
+            }
     }
 
     /* 8. the splitter */

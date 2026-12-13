@@ -339,21 +339,24 @@ console.log('\n— state round trip —');
 
    The suite has this law and RIGOR was the project not obeying it:
    CASKET's four advice functions all render to check themselves,
-   while `suggestThreshold` returned a number and trusted it. When
-   somebody finally measured it, it was off by a systematic and
-   monotone-in-ratio 0.10 to 0.19 dB, and nobody could say why.
+   while `suggestThreshold` returned a number and trusted it.
 
-   The why: it took the CENTRE of whichever histogram bin held the
-   90th percentile. 200 bins over 80 dB is 0.4 dB, so up to 0.2 dB
-   of bias went straight into the threshold — and a threshold error
-   of e becomes a gain-reduction error of e * (1 - invR), which is
-   exactly the "monotone in ratio" shape. One error, four hats.
+   TWO ROUNDS, TWO DIFFERENT ERRORS.
+   2026-08-16: the static estimate took the CENTRE of whichever histogram
+   bin held the 90th percentile — up to 0.2 dB of bias, scaled by
+   (1 - invR) into the "monotone in ratio" 0.10–0.19 dB the log recorded.
+   Interpolating within the bin fixed THAT, to 0.0032 dB against the
+   static curve. Part A below still holds the static estimate to it.
+   2026-12-12: the static curve is not the compressor. Rendered, the
+   static answer delivered 0.37 to 6.64 dB MORE reduction than it
+   promised on these same materials, because detector, attack, release
+   and program-dependent release all sit between a sample's level and
+   its gain. suggestThreshold now renders and converges (Part B).
 
-   Two things make this assertion worth having rather than
-   decorative. It checks against a p90 computed by SORTING THE RAW
-   SAMPLES, not by the histogram under test, so it cannot pass by
-   agreeing with itself. And it runs on three materials, so it
-   cannot pass by being tuned to one noise seed.
+   What keeps these from passing by agreeing with themselves: Part A's
+   reference is a p90 from SORTING THE RAW SAMPLES; Part B's is a render
+   done HERE, with this file's own engine instance and its own
+   percentile, not the function under test's.
    ============================================================ */
 (function () {
   function material(kind) {
@@ -366,6 +369,9 @@ console.log('\n— state round trip —');
     }
     return s;
   }
+  var MATS = ['bursty', 'steady', 'swell'], RATIOS = [2, 4, 8, 20];
+  var SRC = {};
+  MATS.forEach(function (k) { SRC[k] = material(k); });
   /* the independent reference: an exact percentile, no bins involved */
   function trueP90(s) {
     var a = [];
@@ -378,60 +384,131 @@ console.log('\n— state round trip —');
     a.sort(function (x, y) { return x - y; });
     return a[Math.floor(a.length * 0.9)];
   }
+  /* the independent RENDER: play the material as L = R through a fresh
+     engine at the advised threshold, and read the reduction each counted
+     sample actually received off out/in, aligned by the latency */
+  function deliveredP90(src, base, ratio, thresh) {
+    var st = JSON.parse(JSON.stringify(base));
+    st.ratio = ratio; st.thresh = thresh;
+    st.makeup = 0; st.autoMakeup = false; st.mix = 100; st.inGain = 0;
+    st.place = 'lr'; st.delta = false; st.scListen = false; st.bypass = false;
+    var e = R.createEngine(FS);
+    e.setState(R.sanitizeState(st));
+    var lat = e.latency(), n = src.length;
+    var inp = new Float64Array(n + lat), oL = new Float64Array(n + lat), oR = new Float64Array(n + lat);
+    inp.set(src);
+    e.process(inp, inp, oL, oR);
+    var a = [];
+    for (var i = 0; i < n; i++) {
+      var x = Math.abs(src[i]);
+      if (x < 1e-6 || 20 * Math.log10(x) < -80) continue;
+      a.push(-20 * Math.log10(Math.abs(oL[i + lat]) / x));
+    }
+    a.sort(function (x, y) { return x - y; });
+    return a[Math.floor(a.length * 0.9)];
+  }
 
+  /* ---- Part A: the static estimate against the static curve ---- */
   var worst = 0, worstWhere = '';
   var byRatio = {};
-  ['bursty', 'steady', 'swell'].forEach(function (kind) {
-    var src = material(kind), P = trueP90(src);
-    [2, 4, 8, 20].forEach(function (r) {
-      var T = R.suggestThreshold(src, r, -6);
+  MATS.forEach(function (kind) {
+    var src = SRC[kind], P = trueP90(src);
+    RATIOS.forEach(function (r) {
+      var T = R.suggestThresholdStatic(src, r, -6);
       var st = R.defaultState();
       st.ratio = r; st.thresh = T; st.knee = 0;
       st.autoMakeup = false; st.makeup = 0;
-      /* APPLY the advice and measure, rather than re-deriving it */
       var got = R.transferAt(R.sanitizeState(st), P);
       var err = Math.abs(got - (P - 6));
       if (err > worst) { worst = err; worstWhere = kind + ' at ' + r + ':1'; }
       byRatio[r] = Math.max(byRatio[r] || 0, err);
     });
   });
-
   /* The bound is DERIVED, not fitted: one bin is 80/200 = 0.4 dB, and
-     interpolation should leave well under a tenth of that. Naming 0.19
-     here — the old measured error — would be an assertion that passes
-     by restating the bug it is supposed to have fixed. */
+     interpolation should leave well under a tenth of that. */
   var BIN_DB = 80 / 200;
   ok(worst < BIN_DB / 10,
-     'suggestThreshold delivers the reduction it promises: worst error ' +
+     'A: the static estimate lands on the static curve: worst error ' +
      worst.toFixed(4) + ' dB across three materials and four ratios (worst at ' +
-     worstWhere + '), against a bound of one tenth of a histogram bin (' +
+     worstWhere + '), against one tenth of a histogram bin (' +
      (BIN_DB / 10).toFixed(3) + ' dB). Was 0.10–0.19 dB before the bin ' +
      'interpolation landed.');
-
-  note('per-ratio worst: ' + [2, 4, 8, 20].map(function (r) {
-    return r + ':1 ' + byRatio[r].toFixed(4);
-  }).join('  ') + ' dB');
-
-  /* The old error grew with ratio because it was a threshold error
-     scaled by (1 - invR). If that signature is still present at a
-     scale that matters, the fix did not reach the cause. */
   var spread = byRatio[20] - byRatio[2];
   ok(spread < BIN_DB / 20,
-     'and the monotone-in-ratio signature is gone: 20:1 exceeds 2:1 by ' +
-     spread.toFixed(4) + ' dB, where a surviving threshold bias would show ' +
-     'the (1 - invR) fan-out of 0.50 -> 0.95 that produced the original ' +
-     'numbers');
+     'A: and the monotone-in-ratio signature of a threshold bias is gone (20:1 ' +
+     'exceeds 2:1 by ' + spread.toFixed(4) + ' dB)');
+
+  /* ---- Part B: the advice, rendered ----
+     Every character, every material, four ratios. The bound is DERIVED:
+     the search ends on a 0.01 dB threshold grid next to the root, and a
+     threshold step moves the reduction by at most (1 - invR) < 1 of it,
+     so one grid step of delivered error is the honest ceiling. */
+  var GRID_DB = 0.01;
+  var bWorst = 0, bWhere = '', sBest = Infinity, sWorst = 0, sWorstWhere = '',
+      notBetter = [], cases = 0;
+  R.STYLES.forEach(function (sty) {
+    var base = R.defaultState();
+    base.style = sty;
+    var sd = R.styleDefaults(sty);
+    Object.keys(sd).forEach(function (k) { if (k in base) base[k] = sd[k]; });
+    base = R.sanitizeState(base);
+    MATS.forEach(function (kind) {
+      RATIOS.forEach(function (r) {
+        var src = SRC[kind];
+        var Ts = R.suggestThresholdStatic(src, r, -6);
+        var Tv = R.suggestThreshold(src, r, -6, base, FS);
+        var es = Math.abs(deliveredP90(src, base, r, Ts) - 6);
+        var ev = Math.abs(deliveredP90(src, base, r, Tv) - 6);
+        cases++;
+        if (ev > bWorst) { bWorst = ev; bWhere = sty + '/' + kind + ' at ' + r + ':1'; }
+        if (es > sWorst) { sWorst = es; sWorstWhere = sty + '/' + kind + ' at ' + r + ':1'; }
+        if (es < sBest) sBest = es;
+        if (ev > es) notBetter.push(sty + '/' + kind + '/' + r);
+      });
+    });
+  });
+  note('rendered error of the STATIC estimate alone: ' + sBest.toFixed(3) + ' to ' +
+       sWorst.toFixed(3) + ' dB (worst ' + sWorstWhere + ')');
+  ok(bWorst < GRID_DB,
+     'B: suggestThreshold delivers the reduction it promises, RENDERED: worst ' +
+     bWorst.toFixed(4) + ' dB over ' + cases + ' cases (four characters × three ' +
+     'materials × four ratios; worst at ' + bWhere + '), against one 0.01 dB grid step');
+  ok(notBetter.length === 0,
+     'B: and it is never worse than its own static first guess' +
+     (notBetter.length ? ' — WORSE AT: ' + notBetter.join(', ') : ''));
+  /* BITES: the same measurement applied to the unverified answer must
+     fail, or Part B is not measuring anything the search changed */
+  ok(sWorst > GRID_DB * 10,
+     'BITES: returning the static estimate unverified would fail Part B by ' +
+     (sWorst / GRID_DB).toFixed(0) + ' grid steps');
+
+  /* the defaults path: no base state means the default case */
+  (function () {
+    var src = SRC.swell;
+    ok(R.suggestThreshold(src, 4, -6) === R.suggestThreshold(src, 4, -6, R.defaultState(), FS),
+       'B: with no case given, the render uses the default case at 48 kHz');
+  })();
 
   /* LAW 5: the rails. A search or estimator that never evaluates its
      own boundaries cannot return a boundary answer — CASKET paid for
      this one. Here the boundaries are the clamp at each end. */
   var quiet = new Float64Array(FS);
   for (var i = 0; i < quiet.length; i++) quiet[i] = 1e-7;
-  ok(R.suggestThreshold(quiet, 4, -6) >= -60,
-     'material below the -80 dB floor returns the documented fallback rather ' +
-     'than a threshold derived from nothing');
-  ok(R.suggestThreshold(material('steady'), 1, -6) === 0,
+  ok(R.suggestThreshold(quiet, 4, -6) === -20,
+     'material below the -80 dB floor returns the documented fallback, unrendered, ' +
+     'rather than a threshold derived from nothing');
+  ok(R.suggestThreshold(SRC.steady, 1, -6) === 0,
      'and a 1:1 ratio returns 0 rather than dividing by (1 - 1)');
+  (function () {
+    /* a target the material cannot reach inside the threshold's range:
+       -0.5 dBFS sine-ish noise asking for 50 dB at 2:1 needs a threshold
+       far below -60. The search must stop on the rail, not wander. */
+    var loud = R.makeNoise(7, FS);
+    for (var j = 0; j < loud.length; j++) loud[j] *= 0.9;
+    var T = R.suggestThreshold(loud, 2, -50);
+    ok(T >= -60 && T <= 0 && isFinite(T),
+       'an unreachable target ends on the rail (' + T + ' dB), finite and in range');
+  })();
 })();
 
 /* ============================================================

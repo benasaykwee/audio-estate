@@ -685,8 +685,14 @@ var RIGOR = (function (NM, ND) {
 
   /* ---------- auto threshold ----------
      From the level DISTRIBUTION, not the peak, so one stray transient
-     does not decide the answer. Pure: same material, same number. */
-  function suggestThreshold(samples, ratio, targetGr) {
+     does not decide the answer. Pure: same material, same number.
+
+     This is the STATIC estimate: where the transfer curve would put
+     `targetGr` of reduction at the material's 90th-percentile sample
+     level. It is the first guess of suggestThreshold below, which renders
+     to check it, and is exported so that a harness can measure how far
+     the static answer alone is from what the compressor actually does. */
+  function suggestThresholdStatic(samples, ratio, targetGr) {
     var n = samples.length;
     if (!n) return -20;
     var iR = invRatio(clamp(ratio, 1, RATIO_INF));
@@ -1331,6 +1337,106 @@ var RIGOR = (function (NM, ND) {
      lets every pre-multiband regression baseline stay blessed rather than
      re-blessed on trust. It is asserted, not assumed.
      ============================================================ */
+  /* ---------- auto threshold, VERIFIED BY RENDERING ----------
+     ADVICE MUST BE VERIFIED (AUDIO_INTERCHANGE §6.5). The static estimate
+     above reads the threshold off the transfer curve, and the transfer
+     curve is not the compressor: the detector, attack, release, hold and
+     program-dependent release all sit between a sample's level and the
+     gain it receives. Measured 2026-12-12 on the audit's three materials
+     at the default case, the static answer delivered 6.37 to 12.64 dB
+     where it promised 6 — a rendered error of 0.37 to 6.64 dB, growing
+     with ratio and with how bursty the material is. The 0.0032 dB that
+     the eleventh round recorded was the static estimate checked against
+     the static curve: true, and an answer to a different question.
+
+     THE PROMISE, stated so it can be measured: at the threshold returned,
+     rendering `samples` through the engine with `base`'s character gives
+     a gain reduction whose 90th percentile (over the samples the estimate
+     counts: |x| >= 1e-6 and >= -80 dB) is |targetGr|. On a memoryless
+     curve that is exactly the static estimate's claim, since the
+     reduction is monotone in level; with dynamics it is the honest form.
+
+     THE SEARCH. Render, measure the error, step: Newton on the curve's
+     own slope (1 - invR) first, secant once two points exist (used only
+     when its slope has the right sign). Every candidate after the first
+     is quantised to 0.01 dB, and the loop stops when a candidate repeats
+     — a DISCRETE exit, never a float tolerance, which is the lesson of
+     CASKET's -O3 autoDrive fault — or after MAX_RENDERS. It returns the
+     best candidate it MEASURED, so it can never be worse than its own
+     first guess.
+
+     What the render fixes: ratio and threshold (the search variables);
+     makeup 0, auto makeup off, mix 100 %, input gain 0, L/R placement,
+     no delta, no sidechain listen, no bypass — so that out/in IS the gain
+     reduction. Everything that shapes the reduction (style, knee, attack,
+     release, hold, range, lookahead, detector, sidechain filter, curve)
+     comes from `base`, default the default case. The material is played
+     as L = R. Mirrored exactly in RigorCore.h and held by the parity
+     gate. */
+  var ST_MAX_RENDERS = 8, ST_GRID = 100;   /* 0.01 dB */
+  function stQuant(x) { return Math.floor(x * ST_GRID + 0.5) / ST_GRID; }
+  function renderedGrP90(samples, st, fs) {
+    var eng = createEngine(fs);
+    eng.setState(st);
+    var lat = eng.latency(), n = samples.length, i;
+    var inp = new Float64Array(n + lat), oL = new Float64Array(n + lat),
+        oR = new Float64Array(n + lat);
+    for (i = 0; i < n; i++) inp[i] = samples[i];
+    eng.process(inp, inp, oL, oR);
+    var depth = new Float64Array(n), c = 0;
+    for (i = 0; i < n; i++) {
+      var x = samples[i] < 0 ? -samples[i] : samples[i];
+      if (!(x >= 1e-6)) continue;               /* also rejects NaN */
+      if (20 * NM.log10(x) < -80) continue;
+      var y = oL[i + lat] < 0 ? -oL[i + lat] : oL[i + lat];
+      depth[c++] = -20 * NM.log10(y / x);
+    }
+    if (!c) return 0;
+    var d = depth.subarray(0, c);
+    d.sort();                                   /* typed: numeric order */
+    return d[Math.floor(c * 0.9)];
+  }
+  function suggestThreshold(samples, ratio, targetGr, base, fs) {
+    var r = clamp(ratio, 1, RATIO_INF);
+    var T = suggestThresholdStatic(samples, r, targetGr);
+    var iR = invRatio(r);
+    if (iR >= 1) return T;
+    /* the static estimate's own fallbacks (no material) are not advice
+       about any material, so there is nothing to render */
+    var n = samples.length, i, counted = 0;
+    for (i = 0; i < n; i++) {
+      var a = samples[i] < 0 ? -samples[i] : samples[i];
+      if (a >= 1e-6 && 20 * NM.log10(a) >= -80) { counted = 1; break; }
+    }
+    if (!counted) return T;
+    if (!(fs > 0)) fs = 48000;
+    var st = sanitizeState(base || defaultState());
+    st.ratio = r; st.makeup = 0; st.autoMakeup = false; st.mix = 100;
+    st.inGain = 0; st.place = 'lr'; st.delta = false; st.scListen = false;
+    st.bypass = false;
+    var want = targetGr < 0 ? -targetGr : targetGr;
+    var newton = -(1 - iR);
+    var bestT = T, bestE = Infinity, tried = [], Tp = 0, Ep = 0, have = false;
+    for (var k = 0; k < ST_MAX_RENDERS; k++) {
+      st.thresh = T;
+      var e = renderedGrP90(samples, sanitizeState(st), fs) - want;
+      var ae = e < 0 ? -e : e;
+      if (ae < bestE) { bestE = ae; bestT = T; }
+      tried.push(T);
+      if (e === 0) break;
+      var slope = newton;
+      if (have && T !== Tp) {
+        var sc = (e - Ep) / (T - Tp);
+        if (sc < 0) slope = sc;
+      }
+      Tp = T; Ep = e; have = true;
+      var Tn = stQuant(clamp(T - e / slope, -60, 0));
+      if (tried.indexOf(Tn) >= 0) break;
+      T = Tn;
+    }
+    return bestT;
+  }
+
   function createMulti(fs) {
     var eng = [createEngine(fs), createEngine(fs), createEngine(fs)];
     var sp = createSplitter(fs);
@@ -1547,6 +1653,7 @@ var RIGOR = (function (NM, ND) {
     SYNC_DIV: SYNC_DIV, SYNC_NAMES: SYNC_NAMES, releaseMs: releaseMs,
     bandMakeupDb: bandMakeupDb,
     loudnessMatch: loudnessMatch, suggestThreshold: suggestThreshold,
+    suggestThresholdStatic: suggestThresholdStatic,
     defaultBandCfg: defaultBandCfg,
     makeNoise: makeNoise, makeSine: makeSine, makeStep: makeStep,
     _nm: NM, _nd: ND

@@ -93,6 +93,18 @@ var AT_R = [1, 2, 4, 8, 20, 1000];
 var AT_G = [-3, -6, -12];
 var at = [];
 AT_R.forEach(function (r) { AT_G.forEach(function (g2) { at.push(R.suggestThreshold(srcL, r, g2)); }); });
+/* 2026-12-12: suggestThreshold now RENDERS to verify its static first
+   guess (AUDIO_INTERCHANGE §6.5). The 18 above exercise the whole search
+   at the default case; these hold the static estimate on its own, and the
+   search under two characters that move the answer — a lookahead (the
+   render must align out against in by the latency) and an oversampled,
+   sidechain-filtered detector. */
+AT_R.forEach(function (r) { AT_G.forEach(function (g2) { at.push(R.suggestThresholdStatic(srcL, r, g2)); }); });
+var AT_BASES = [baseState({ style: 'settling', look: 2 }),
+                baseState({ style: 'spasm', detOs: true, scOn: true, scHp: 150 })];
+AT_BASES.forEach(function (b) { [4, 20].forEach(function (r) {
+  at.push(R.suggestThreshold(srcL, r, -6, b, FS));
+}); });
 
 /* ---- 7. the splitter ---- */
 /* the last two press the ceiling — the case the fuzzer found */

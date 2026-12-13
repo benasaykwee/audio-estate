@@ -229,8 +229,10 @@ inline double transferAt(const State& s, double inDb) {
 
 /* ---------- auto threshold ----------
    From the level DISTRIBUTION, not the peak, so one stray transient does
-   not decide the answer. Pure: same material, same number. */
-inline double suggestThreshold(const double* samples, int n, double ratio, double targetGr) {
+   not decide the answer. Pure: same material, same number.
+   The STATIC estimate — the first guess of suggestThreshold (after the
+   Engine below), which renders to check it. See the JS core. */
+inline double suggestThresholdStatic(const double* samples, int n, double ratio, double targetGr) {
     if (n <= 0) return -20.0;
     double iR = invRatio(nd::clamp(ratio, 1.0, RATIO_INF));
     if (iR >= 1.0) return 0.0;
@@ -931,6 +933,85 @@ private:
     std::vector<double> outRing;
     int outw = 0;
 };
+
+/* ---------- auto threshold, VERIFIED BY RENDERING ----------
+   ADVICE MUST BE VERIFIED (AUDIO_INTERCHANGE §6.5). Mirrors the JS core
+   operation for operation — see the long comment there for the promise
+   (the rendered gain reduction's 90th percentile equals |targetGr|), the
+   search (Newton on 1 - invR, then secant; 0.01 dB grid; a DISCRETE exit
+   on a repeated candidate, never a float tolerance) and what the render
+   holds fixed. Held bit-exact by the parity gate. */
+static const int ST_MAX_RENDERS = 8;
+static const double ST_GRID = 100.0;
+inline double stQuant(double x) { return std::floor(x * ST_GRID + 0.5) / ST_GRID; }
+
+inline double renderedGrP90(const double* samples, int n, const State& st, double fs) {
+    Engine eng(fs);
+    eng.setState(st);
+    const int lat = eng.latency();
+    std::vector<double> inp((size_t)(n + lat), 0.0), oL((size_t)(n + lat), 0.0),
+                        oR((size_t)(n + lat), 0.0);
+    for (int i = 0; i < n; i++) inp[(size_t)i] = samples[i];
+    eng.process(inp.data(), inp.data(), oL.data(), oR.data(), n + lat);
+    std::vector<double> depth;
+    depth.reserve((size_t)n);
+    for (int i = 0; i < n; i++) {
+        double x = samples[i] < 0 ? -samples[i] : samples[i];
+        if (!(x >= 1e-6)) continue;               /* also rejects NaN */
+        if (20.0 * nm::log10_(x) < -80.0) continue;
+        double o = oL[(size_t)(i + lat)];
+        double y = o < 0 ? -o : o;
+        depth.push_back(-20.0 * nm::log10_(y / x));
+    }
+    if (depth.empty()) return 0.0;
+    std::sort(depth.begin(), depth.end());
+    return depth[(size_t)std::floor((double)depth.size() * 0.9)];
+}
+
+inline double suggestThreshold(const double* samples, int n, double ratio, double targetGr,
+                               const State& base = defaultState(), double fs = 48000.0) {
+    const double r = nd::clamp(ratio, 1.0, RATIO_INF);
+    double T = suggestThresholdStatic(samples, n, r, targetGr);
+    const double iR = invRatio(r);
+    if (iR >= 1.0) return T;
+    bool counted = false;
+    for (int i = 0; i < n; i++) {
+        double a = samples[i] < 0 ? -samples[i] : samples[i];
+        if (a >= 1e-6 && 20.0 * nm::log10_(a) >= -80.0) { counted = true; break; }
+    }
+    if (!counted) return T;
+    if (!(fs > 0)) fs = 48000.0;
+    State st = sanitizeState(base);
+    st.ratio = r; st.makeup = 0.0; st.autoMakeup = false; st.mix = 100.0;
+    st.inGain = 0.0; st.place = P_LR; st.delta = false; st.scListen = false;
+    st.bypass = false;
+    const double want = targetGr < 0 ? -targetGr : targetGr;
+    const double newton = -(1.0 - iR);
+    double bestT = T, bestE = INFINITY, Tp = 0.0, Ep = 0.0;
+    bool have = false;
+    double tried[ST_MAX_RENDERS];
+    int nTried = 0;
+    for (int k = 0; k < ST_MAX_RENDERS; k++) {
+        st.thresh = T;
+        double e = renderedGrP90(samples, n, sanitizeState(st), fs) - want;
+        double ae = e < 0 ? -e : e;
+        if (ae < bestE) { bestE = ae; bestT = T; }
+        tried[nTried++] = T;
+        if (e == 0.0) break;
+        double slope = newton;
+        if (have && T != Tp) {
+            double sc = (e - Ep) / (T - Tp);
+            if (sc < 0) slope = sc;
+        }
+        Tp = T; Ep = e; have = true;
+        double Tn = stQuant(nd::clamp(T - e / slope, -60.0, 0.0));
+        bool seen = false;
+        for (int q = 0; q < nTried; q++) if (tried[q] == Tn) { seen = true; break; }
+        if (seen) break;
+        T = Tn;
+    }
+    return bestT;
+}
 
 /* ---------- multiband ----------
    At bands == 1 the splitter is bypassed and the caller's own buffers go
