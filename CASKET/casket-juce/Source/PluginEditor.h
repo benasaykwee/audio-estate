@@ -93,7 +93,7 @@ private:
    parameter, via a ComboBoxAttachment. The callback form exists for the
    arrangement box alone, and deliberately has NO attachment: a user pick
    is a gesture with consequences beyond one parameter (see
-   CasketEditor::applyArrangement), and an attachment cannot tell a user's
+   CasketProcessor::applyArrangement), and an attachment cannot tell a user's
    pick from the host moving the parameter — automation or a preset load
    arriving through the same onChange would stomp every knob the session
    had saved. So the callback form reports the pick, displays the
@@ -124,7 +124,6 @@ public:
 
 private:
     void timerCallback() override;
-    void applyArrangement(int styleIndex);
     void drawViewing(juce::Graphics&, juce::Rectangle<int>);
     void drawPlot(juce::Graphics&, juce::Rectangle<int>);
     void drawRange(juce::Graphics&, juce::Rectangle<int>);

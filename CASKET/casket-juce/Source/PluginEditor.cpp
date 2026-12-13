@@ -243,13 +243,13 @@ CasketEditor::CasketEditor(CasketProcessor& p)
        the ENGINE derives from style (release shape, smoothing span) while
        vigil, release, knee, lining, margin, autoRel, sat and — above all —
        Lead's seal sat wherever they were. Four faint coats of Velvet.
-       Now a user pick applies the full recipe (applyArrangement below);
+       Now a user pick applies the full recipe (proc.applyArrangement);
        automation and preset loads still move only the style parameter,
        exactly because a host restoring a saved session must not have the
        arrangement stomp the knobs the user had tweaked away from it. */
     {
         auto* c = new Chooser(proc.apvts, "style", "Arrangement",
-                              [this](int idx) { applyArrangement(idx); }); // 0
+                              [this](int idx) { proc.applyArrangement(idx); }); // 0
         choosers.add(c); addAndMakeVisible(c);
     }
     chooser("lining", "Lining");      // 1
@@ -302,41 +302,9 @@ CasketEditor::CasketEditor(CasketProcessor& p)
 
 CasketEditor::~CasketEditor() { setLookAndFeel(nullptr); }
 
-/* A user picked an arrangement: apply its WHOLE recipe, the same merge the
-   browser performs in UIH.applyStyle. The values come from casket::styleDef
-   in CasketCore.h — the same table the ENGINE reads, which the parity gate
-   holds bit-exact against casket_core.js's STYLE map. No third copy here to
-   drift; casket_plugin_test.js asserts every styleDefaults field is applied
-   and that the two tables agree field for field.
-   Everything OUTSIDE the recipe (drive, lid, hold, link, ms, dust, target)
-   is deliberately untouched, exactly as in the browser: the arrangement is
-   a character, not a session reset.
-   All on the message thread, through proper host gestures, so a DAW sees
-   eight automatable moves it can record and undo. */
-void CasketEditor::applyArrangement(int styleIndex) {
-    const casket::StyleDef& d = casket::styleDef(styleIndex);
-    auto set = [this](const char* pid, float plain) {
-        if (auto* p = proc.apvts.getParameter(pid)) {
-            p->beginChangeGesture();
-            p->setValueNotifyingHost(p->convertTo0to1(plain));
-            p->endChangeGesture();
-        }
-    };
-    set("style",    (float)styleIndex);
-    set("vigil",    (float)d.vigil);
-    set("release",  (float)d.release);
-    set("knee",     (float)d.knee);
-    set("margin",   (float)d.margin);
-    set("sat",      (float)d.sat);
-    set("auto_rel", d.autoRel ? 1.0f : 0.0f);
-    set("seal",     d.seal    ? 1.0f : 0.0f);
-    /* lining is a choice parameter: factor -> index, the inverse of the
-       LIN table buildState() uses */
-    static const int LIN[5] = { 1, 2, 4, 8, 16 };
-    int li = 2;
-    for (int i = 0; i < 5; i++) if (LIN[i] == d.lining) li = i;
-    set("lining", (float)li);
-}
+/* applyArrangement lives on the PROCESSOR since 2026-12-12, so the host's
+   program menu (setCurrentProgram) and this box pour the recipe through one
+   function. The box's callback above calls it directly. */
 
 void CasketEditor::timerCallback() {
     proc.latestMeters(m);
@@ -353,7 +321,7 @@ void CasketEditor::timerCallback() {
        30 Hz just means most reads return the same snapshot, which costs a
        struct copy and keeps the draw path uniform */
     hasHist = proc.latestHistogram(hist);
-    /* the arrangement box is unattached (see applyArrangement); keep its
+    /* the arrangement box is unattached (see proc.applyArrangement); keep its
        face honest when style moves from anywhere that is not the box —
        automation, a preset load, setStateInformation. reflect() is quiet,
        so this can never re-trigger the recipe. */

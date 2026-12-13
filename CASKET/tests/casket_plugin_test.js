@@ -259,8 +259,10 @@ ok(unmapped.length === 0, 'every styleDefaults field has a parameter mapping her
    (unmapped.length ? ' — UNMAPPED (extend FIELD_TO_PARAM and the editor): ' +
     unmapped.join(', ') : ''));
 
-var applyBody = (edit.match(/void CasketEditor::applyArrangement[\s\S]*?\n\}/) || [''])[0];
-ok(applyBody.length > 100, 'applyArrangement located in the editor');
+/* applyArrangement moved from the editor to the processor on 2026-12-12,
+   so the host's program menu can reach it with no editor open (§5b·5). */
+var applyBody = (proc.match(/void CasketProcessor::applyArrangement[\s\S]*?\n\}/) || [''])[0];
+ok(applyBody.length > 100, 'applyArrangement located in the processor');
 function unappliedIn(body) {
   return recipeFields.filter(function (f) {
     return !(new RegExp('set\\("' + FIELD_TO_PARAM[f] + '"').test(body));
@@ -334,6 +336,102 @@ ok(/\{\s*"Pine", "Velvet", "Oak", "Iron", "Lead"\s*\}/.test(proc),
      'BITES: a drifted lead.vigil in the twin table would be caught');
 })();
 
+/* ---------- 5b·5. the arrangements are published to the host ----------
+   Until 2026-12-12 getNumPrograms() returned 1, so a DAW's preset menu was
+   empty while the plugin carried five factory recipes. A host program IS an
+   arrangement now, and the properties below keep it that:
+     · there are exactly as many programs as styleDefaults has arrangements,
+       named from the SAME list the `style` choice uses (no second spelling);
+     · setCurrentProgram pours the recipe through applyArrangement — the
+       eight-gesture path — so automation sees every move, and it does not
+       write parameters by any other route;
+     · the program number is saved with the state and restored with it;
+     · restoring it NEVER re-applies the recipe (§16's harder half: a loaded
+       session must not have its tweaked knobs stomped);
+     · and the layout's defaults ARE Velvet's recipe, so a fresh instance
+       claiming program 1 is telling the truth. */
+console.log('\n— the arrangements are published to the host —');
+(function () {
+  function bodyOf(src, sig) {
+    var re = new RegExp(sig.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '[\\s\\S]*?\\n\\}');
+    return (src.match(re) || [''])[0];
+  }
+  var both = procH + '\n' + proc;
+  ok(/int getNumPrograms\(\) override \{ return casket::NUM_ARRANGEMENTS; \}/.test(procH),
+     'getNumPrograms() returns casket::NUM_ARRANGEMENTS');
+  var nArr = +((core.match(/static const int NUM_ARRANGEMENTS = (\d+);/) || [])[1]);
+  ok(nArr === STYLE_NAMES.length && nArr === sdRows.length,
+     'NUM_ARRANGEMENTS (' + nArr + ') = the JS arrangements (' + STYLE_NAMES.length +
+     ') = the twin StyleDef rows (' + sdRows.length + ')');
+  var namesBody = bodyOf(proc, 'const juce::StringArray& CasketProcessor::arrangementNames()');
+  var names = [];
+  namesBody.replace(/"([A-Za-z]+)"/g, function (m, n) { names.push(n.toLowerCase()); return m; });
+  ok(names.join() === STYLE_NAMES.join(),
+     'program names are the arrangements, in the engine\'s index order (' + names.join(', ') + ')');
+  ok(/id\("style"\), "Arrangement",\s*arrangementNames\(\)/.test(proc),
+     'the style choice reads the same list — one spelling, two menus');
+  var pnBody = bodyOf(proc, 'const juce::String CasketProcessor::getProgramName(int index)');
+  ok(/arrangementNames\(\)\[index\]/.test(pnBody) && /isPositiveAndBelow/.test(pnBody),
+     'getProgramName reads that list, bounds-checked');
+
+  var scpBody = bodyOf(proc, 'void CasketProcessor::setCurrentProgram(int index)');
+  ok(/applyArrangement\(index/.test(scpBody),
+     'setCurrentProgram pours the recipe through applyArrangement');
+  ok(!/setValueNotifyingHost|getRawParameterValue|replaceState/.test(scpBody),
+     'and writes no parameter by any other route');
+  ok(/index < 0 \|\| index >= casket::NUM_ARRANGEMENTS\) return;/.test(scpBody),
+     'an out-of-range program is ignored, not clamped onto Lead');
+  ok(/currentProgram\.store\(styleIndex/.test(applyBody),
+     'applyArrangement records which program was poured');
+  ok(/withProgramChanged\(true\)/.test(applyBody) && /if \(notifyHost\)/.test(applyBody),
+     'a pick from the box tells the host the program changed; a host request does not echo');
+  ok(/getCurrentProgram\(\) override \{ return currentProgram\.load/.test(procH),
+     'getCurrentProgram reports the recorded number');
+
+  var getBody = bodyOf(proc, 'void CasketProcessor::getStateInformation(juce::MemoryBlock& destData)');
+  var setBody = bodyOf(proc, 'void CasketProcessor::setStateInformation(const void* data, int sizeInBytes)');
+  ok(/setProperty\(PROGRAM_KEY, currentProgram\.load/.test(getBody),
+     'the saved state carries the program number');
+  ok(/getProperty\(PROGRAM_KEY\)/.test(setBody) && /currentProgram\.store/.test(setBody),
+     'and restoring the state restores it');
+  function stomps(b) { return /applyArrangement|setCurrentProgram|setValueNotifyingHost/.test(b); }
+  ok(!stomps(setBody),
+     'restoring NEVER re-applies the recipe — a loaded session keeps its tweaked knobs');
+  ok(/hasProperty\(PROGRAM_KEY\)\s*\?[^;]*:\s*fallback/.test(setBody) &&
+     /fallback = \(int\)apvts\.getRawParameterValue\("style"\)/.test(setBody),
+     'a session saved before programs existed falls back to its style parameter');
+  ok(/std::atomic<int> currentProgram \{ casket::VELVET \}/.test(procH),
+     'a fresh instance starts on Velvet');
+
+  /* that claim is only honest if the layout defaults ARE Velvet's recipe */
+  var vel = C.styleDefaults('velvet');
+  var LIN = [1, 2, 4, 8, 16];
+  function layoutDefault(id) {
+    var m = new RegExp('id\\("' + id + '"\\)[^;]*?NormalisableRange<float>\\([^)]*\\),\\s*(-?[0-9.]+)f').exec(proc) ||
+            new RegExp('id\\("' + id + '"\\),\\s*"[^"]*",\\s*(true|false)\\)').exec(proc) ||
+            new RegExp('id\\("' + id + '"\\)[^;]*?\\},\\s*(\\d+)\\)').exec(proc);
+    if (!m) return undefined;
+    return m[1] === 'true' ? true : m[1] === 'false' ? false : parseFloat(m[1]);
+  }
+  var mism = [];
+  Object.keys(FIELD_TO_PARAM).forEach(function (f) {
+    var got = layoutDefault(FIELD_TO_PARAM[f]);
+    if (f === 'lining') got = LIN[got];
+    if (got !== vel[f]) mism.push(f + ' layout=' + got + ' velvet=' + vel[f]);
+  });
+  ok(mism.length === 0, 'the layout defaults are Velvet\'s recipe, all eight fields' +
+     (mism.length ? ' — ' + mism.join('; ') : ''));
+
+  /* BITES */
+  ok(stomps(setBody.replace('apvts.replaceState(tree);', 'apvts.replaceState(tree); applyArrangement(prog);')),
+     'BITES: a restore that re-poured the recipe would be caught');
+  ok(!/applyArrangement\(index/.test(scpBody.replace('applyArrangement(index, false);', '')),
+     'BITES: a setCurrentProgram that did nothing would be caught');
+  var one = procH.replace('{ return casket::NUM_ARRANGEMENTS; }', '{ return 1; }');
+  ok(!/int getNumPrograms\(\) override \{ return casket::NUM_ARRANGEMENTS; \}/.test(one),
+     'BITES: the old getNumPrograms() { return 1; } would be caught');
+})();
+
 /* ---------- 5b·2. the one count the markers cannot reach ----------
    The README's own note explains why its per-harness figures are absent:
    a fenced code block cannot carry a counts.js marker, and a hand-typed
@@ -366,7 +464,7 @@ ok(/\{\s*"Pine", "Velvet", "Oak", "Iron", "Lead"\s*\}/.test(proc),
    plant asked for. */
 console.log('\n— what an arrangement must not touch —');
 (function () {
-  var body = (edit.match(/void CasketEditor::applyArrangement[\s\S]*?\n\}/) || [''])[0];
+  var body = applyBody;
   /* every declared parameter that is NOT part of a recipe */
   var recipeParams = recipeFields.map(function (f) { return FIELD_TO_PARAM[f]; }).concat(['style']);
   var mustNotMove = declared.filter(function (id) { return recipeParams.indexOf(id) < 0; });
@@ -405,9 +503,11 @@ console.log('\n— what an arrangement must not touch —');
        weeks, one layer up. */
 console.log('\n— the state a host saves is the state it gets back —');
 (function () {
-  ok(/getStateInformation[\s\S]{0,220}apvts\.copyState\(\)[\s\S]{0,80}createXml/.test(proc),
+  var getBody = (proc.match(/void CasketProcessor::getStateInformation[\s\S]*?\n\}/) || [''])[0];
+  var setBody = (proc.match(/void CasketProcessor::setStateInformation[\s\S]*?\n\}/) || [''])[0];
+  ok(/apvts\.copyState\(\)/.test(getBody) && /createXml/.test(getBody),
      'getStateInformation copies the whole APVTS tree as XML');
-  ok(/setStateInformation[\s\S]{0,220}apvts\.replaceState\([\s\S]{0,80}fromXml/.test(proc),
+  ok(/fromXml/.test(setBody) && /apvts\.replaceState\(/.test(setBody),
      'setStateInformation replaces it from XML — the symmetric call');
   ok(!/getStateInformation[\s\S]{0,400}getRawParameterValue/.test(proc),
      'and neither half hand-rolls a per-parameter writer that could miss one');

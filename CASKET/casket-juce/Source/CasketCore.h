@@ -71,6 +71,7 @@ static const int DEC_Q = 64;        // the seal's decimator: half = DEC_Q * M
 static const double DEC_CUT = 0.96; // cutoff as a fraction of base Nyquist
 
 enum Style { PINE = 0, VELVET = 1, OAK = 2, IRON = 3, LEAD = 4 };
+static const int NUM_ARRANGEMENTS = 5;
 enum Dust { DUST_OFF = 0, DUST_FLAT = 1, DUST_SHAPED = 2 };
 
 struct StyleDef {

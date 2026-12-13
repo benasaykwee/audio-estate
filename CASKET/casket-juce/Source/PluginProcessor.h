@@ -40,11 +40,31 @@ public:
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return 0.0; }
 
-    int getNumPrograms() override { return 1; }
-    int getCurrentProgram() override { return 0; }
-    void setCurrentProgram(int) override {}
-    const juce::String getProgramName(int) override { return {}; }
+    /* THE FACTORY ARRANGEMENTS, published as host programs (2026-12-12).
+       Until today getNumPrograms() said 1, so a host's preset menu offered
+       nothing while the plugin carried five recipes. A program IS an
+       arrangement: the same five names, in the same index order as the
+       `style` choice, and selecting one goes through applyArrangement() —
+       the whole recipe, as eight host-visible parameter gestures, exactly
+       what a pick from the dropdown does. Not a second code path.
+       The program number is remembered in the saved state, and restoring
+       it NEVER re-applies the recipe (CASKET_ARCHITECTURE.md §16: a
+       restored session must not have its tweaked knobs stomped). */
+    int getNumPrograms() override { return casket::NUM_ARRANGEMENTS; }
+    int getCurrentProgram() override { return currentProgram.load(std::memory_order_relaxed); }
+    void setCurrentProgram(int index) override;
+    const juce::String getProgramName(int index) override;
+    /* factory names are fixed: renaming "Lead" would make the program
+       menu and the arrangement box disagree about what Lead is */
     void changeProgramName(int, const juce::String&) override {}
+
+    /* Apply an arrangement's WHOLE recipe (see the .cpp). Called by the
+       editor's arrangement box and by setCurrentProgram, so a host program
+       change and a user pick are the same event. `notifyHost` asks the host
+       to re-read the current program name; it is false when the host is the
+       one that asked. */
+    void applyArrangement(int styleIndex, bool notifyHost = true);
+    static const juce::StringArray& arrangementNames();
 
     void getStateInformation(juce::MemoryBlock& destData) override;
     void setStateInformation(const void* data, int sizeInBytes) override;
@@ -111,6 +131,10 @@ private:
 
     casket::Engine engine;
     std::atomic<double> sr { 48000.0 };
+    /* the host-facing program number. Starts on Velvet because the layout's
+       defaults ARE Velvet's recipe (casket_plugin_test.js asserts that), so
+       a fresh instance reporting program 1 is telling the truth. */
+    std::atomic<int> currentProgram { casket::VELVET };
     int lastLatency = 0;
     /* scratch doubles — the core is double throughout and JUCE hands us
        floats; converting per block keeps the DSP identical to the JS */

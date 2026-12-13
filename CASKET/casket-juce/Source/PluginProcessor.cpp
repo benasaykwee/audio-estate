@@ -11,6 +11,13 @@ static juce::String dbText(float v, int) {
     return (v > 0 ? "+" : "") + juce::String(v, 1) + " dB";
 }
 
+/* One list, read by the `style` choice AND by the host's program menu, so
+   the two can never disagree about which index is Lead. */
+const juce::StringArray& CasketProcessor::arrangementNames() {
+    static const juce::StringArray names { "Pine", "Velvet", "Oak", "Iron", "Lead" };
+    return names;
+}
+
 APVTS::ParameterLayout CasketProcessor::layout() {
     APVTS::ParameterLayout l;
     using FP = juce::AudioParameterFloat;
@@ -20,7 +27,7 @@ APVTS::ParameterLayout CasketProcessor::layout() {
 
     l.add(std::make_unique<BP>(id("bypass"), "Bypass", false));
     l.add(std::make_unique<CP>(id("style"), "Arrangement",
-          juce::StringArray{ "Pine", "Velvet", "Oak", "Iron", "Lead" }, 1));
+          arrangementNames(), casket::VELVET));
 
     l.add(std::make_unique<FP>(id("drive"), "Drive",
           juce::NormalisableRange<float>(-12.0f, 24.0f, 0.1f), 0.0f,
@@ -270,12 +277,90 @@ void CasketProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiB
 
 juce::AudioProcessorEditor* CasketProcessor::createEditor() { return new CasketEditor(*this); }
 
+/* A user picked an arrangement, or the host selected a program: apply its
+   WHOLE recipe, the same merge the browser performs in UIH.applyStyle. The
+   values come from casket::styleDef in CasketCore.h — the same table the
+   ENGINE reads, which the parity gate holds bit-exact against
+   casket_core.js's STYLE map. No third copy here to drift;
+   casket_plugin_test.js asserts every styleDefaults field is applied and
+   that the two tables agree field for field.
+   Everything OUTSIDE the recipe (drive, lid, hold, link, ms, dust, target)
+   is deliberately untouched, exactly as in the browser: the arrangement is
+   a character, not a session reset.
+   Every move is a proper host gesture, so a DAW sees eight automatable
+   changes it can record and undo — whether the pick came from the box or
+   from the host's own program menu.
+   Moved here from the editor 2026-12-12 so setCurrentProgram can reach it
+   with no editor open. */
+void CasketProcessor::applyArrangement(int styleIndex, bool notifyHost) {
+    styleIndex = juce::jlimit(0, casket::NUM_ARRANGEMENTS - 1, styleIndex);
+    const casket::StyleDef& d = casket::styleDef(styleIndex);
+    auto set = [this](const char* pid, float plain) {
+        if (auto* p = apvts.getParameter(pid)) {
+            p->beginChangeGesture();
+            p->setValueNotifyingHost(p->convertTo0to1(plain));
+            p->endChangeGesture();
+        }
+    };
+    set("style",    (float)styleIndex);
+    set("vigil",    (float)d.vigil);
+    set("release",  (float)d.release);
+    set("knee",     (float)d.knee);
+    set("margin",   (float)d.margin);
+    set("sat",      (float)d.sat);
+    set("auto_rel", d.autoRel ? 1.0f : 0.0f);
+    set("seal",     d.seal    ? 1.0f : 0.0f);
+    /* lining is a choice parameter: factor -> index, the inverse of the
+       LIN table buildState() uses */
+    static const int LIN[5] = { 1, 2, 4, 8, 16 };
+    int li = 2;
+    for (int i = 0; i < 5; i++) if (LIN[i] == d.lining) li = i;
+    set("lining", (float)li);
+
+    currentProgram.store(styleIndex, std::memory_order_relaxed);
+    if (notifyHost)
+        updateHostDisplay(juce::AudioProcessorListener::ChangeDetails{}.withProgramChanged(true));
+}
+
+/* The host asked for a program. It is the same event as a pick from the
+   box, so it takes the same path; the host already knows which program it
+   chose, so it is not told again. Out-of-range requests are ignored rather
+   than clamped — a host asking for program 7 of 5 is confused, and quietly
+   pouring Lead over the session would make that confusion audible. */
+void CasketProcessor::setCurrentProgram(int index) {
+    if (index < 0 || index >= casket::NUM_ARRANGEMENTS) return;
+    applyArrangement(index, false);
+}
+
+const juce::String CasketProcessor::getProgramName(int index) {
+    return juce::isPositiveAndBelow(index, casket::NUM_ARRANGEMENTS)
+        ? arrangementNames()[index] : juce::String();
+}
+
+/* The program number travels as a PROPERTY on the saved tree, beside the
+   parameters rather than as one of them: it is a fact about which recipe
+   was last poured, not a control. Restoring it sets the number and nothing
+   else — re-applying the recipe on load would stomp every knob the user
+   had tweaked away from it, which is §16's harder half. A session saved
+   before programs existed has no property; its `style` parameter is the
+   best available answer and is used instead. */
+static const juce::Identifier PROGRAM_KEY { "program" };
+
 void CasketProcessor::getStateInformation(juce::MemoryBlock& destData) {
-    if (auto xml = apvts.copyState().createXml()) copyXmlToBinary(*xml, destData);
+    auto tree = apvts.copyState();
+    tree.setProperty(PROGRAM_KEY, currentProgram.load(std::memory_order_relaxed), nullptr);
+    if (auto xml = tree.createXml()) copyXmlToBinary(*xml, destData);
 }
 void CasketProcessor::setStateInformation(const void* data, int sizeInBytes) {
-    if (auto xml = getXmlFromBinary(data, sizeInBytes))
-        apvts.replaceState(juce::ValueTree::fromXml(*xml));
+    if (auto xml = getXmlFromBinary(data, sizeInBytes)) {
+        auto tree = juce::ValueTree::fromXml(*xml);
+        if (!tree.isValid()) return;
+        apvts.replaceState(tree);
+        const int fallback = (int)apvts.getRawParameterValue("style")->load();
+        const int prog = tree.hasProperty(PROGRAM_KEY) ? (int)tree.getProperty(PROGRAM_KEY) : fallback;
+        currentProgram.store(juce::jlimit(0, casket::NUM_ARRANGEMENTS - 1, prog),
+                             std::memory_order_relaxed);
+    }
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new CasketProcessor(); }
