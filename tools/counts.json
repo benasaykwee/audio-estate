@@ -1,5 +1,5 @@
 {
-  "changed": "2026-12-07",
+  "changed": "2026-12-12",
   "projects": {
     "autopsy": {
       "harnesses": {
@@ -128,20 +128,20 @@
     "coroner": {
       "harnesses": {
         "coroner_test": {
-          "value": 173,
-          "measured": "2026-11-23"
+          "value": 206,
+          "measured": "2026-12-12"
         },
         "pluck_position": {
           "value": 20,
           "measured": "2026-11-23"
         },
         "pallbearer_link": {
-          "value": 22,
-          "measured": "2026-12-07"
+          "value": 30,
+          "measured": "2026-12-12"
         },
         "necrophone_pack": {
-          "value": 38,
-          "measured": "2026-11-23"
+          "value": 48,
+          "measured": "2026-12-12"
         },
         "param_contract": {
           "value": 17,
@@ -158,14 +158,14 @@
       },
       "parity": null,
       "baselines": null,
-      "assertions": 322,
+      "assertions": 373,
       "harnessCount": 7,
-      "measured": "2026-12-07"
+      "measured": "2026-12-12"
     }
   },
   "estate": {
     "parity": 109222,
-    "assertions": 2043,
+    "assertions": 2094,
     "baselines": 78
   }
 }

@@ -187,20 +187,71 @@ sec("I-b. PALLBEARER's own importer has nothing to correct");
       });
     });
   });
-  var routed = 0, dirty = [];
+  var routed = 0, dirty = [], unproven = [];
   bodies.forEach(function (b) {
     var r = CR.autopsy(pluck(b[0], b[1], 2.2, b[2]), SR);
     if (r.slip.target !== 'PALLBEARER') return;
     routed++;
     var m2 = CR.pallbearerLink(r.slip).match(/[#&]p=([^&]+)/);
-    var rr = PB.sanitizeReport(JSON.parse(b64urlDecode(m2[1])).p);
+    var env = JSON.parse(b64urlDecode(m2[1]));
+    var rr = PB.sanitizeReport(env.p);
     if (!rr.clean) dirty.push(b[0] + ' Hz: ' + PB.describeReport(rr));
+    var vp = CR.verifyProvenance(env);
+    if (!vp.ok) unproven.push(b[0] + ' Hz: ' + vp.reasons.join(', '));
   });
   ok('at least six of the ' + bodies.length + ' bodies reach PALLBEARER, so the next check is not empty', routed >= 6, 'routed ' + routed);
   ok('every slip that reaches PALLBEARER comes back clean from its importer (' + routed + ' slips)',
      dirty.length === 0, dirty.join(' | '));
+  /* Added 2026-12-12: and each one carries provenance that verifies against
+     the patch that arrived (section I-c says why it is beside the patch). */
+  ok('and every one of those slips carries provenance that verifies (' + routed + ' slips)',
+     routed > 0 && unproven.length === 0, unproven.join(' | '));
   var bad = PB.sanitizeReport({ decay: 1e6, pickupPos: 1 });
   ok('and the check can fail: an out of range slip is NOT clean', bad.clean === false && bad.clamped.length === 1 && bad.unknown.length === 1);
+})();
+
+// ===================================================================
+sec("I-c. Provenance rides beside the patch, and PALLBEARER's real reader never sees it");
+
+/* Added 2026-12-12 (CORONER_SEAM 3.4 item 4, CORONER's half). A slip now
+   carries `provenance`, and its link carries it as `prov` in the envelope,
+   next to `p` and never inside it. The promise above (clean through the real
+   importer) must survive that, so this section RUNS PALLBEARER's shipped
+   `loadPatchFromHash` — not just its decoder — in a stub page, once with the
+   provenance and once without, and requires the same patch and the same
+   "clean" sentence both times. */
+(function () {
+  var PB = require(path.join(ROOT, 'PALLBEARER', 'pallbearer_core.js'));
+  function runReader(hash) {
+    var said = [];
+    var env = new Function('location', 'PBm', 'say', 'buildBoard', 'syncWidgets', 'b64urlDecode',
+      'var node = null, patch = null;\n' + srcLoad +
+      '\nreturn { ok: loadPatchFromHash(), patch: function () { return patch; } };');
+    var r = env({ hash: hash }, PB, function (msg, warn) { said.push((warn ? '! ' : '') + msg); },
+                function () {}, function () {}, b64urlDecode);
+    return { ok: r.ok, patch: r.patch(), said: said.join(' | ') };
+  }
+  var pv = rep.slip.provenance;
+  ok('the routed slip carries provenance', !!pv && pv.target === 'PALLBEARER' && CR.verifyProvenance(rep.slip).ok);
+  var hashWith = link.slice(link.indexOf('#'));
+  var bare = JSON.parse(JSON.stringify(rep.slip)); delete bare.provenance;
+  var bareLink = CR.pallbearerLink(bare);
+  var hashWithout = bareLink.slice(bareLink.indexOf('#'));
+  ok('with provenance the link differs; without it, it is the old link', hashWith !== hashWithout &&
+     !('prov' in JSON.parse(b64urlDecode(hashWithout.slice(3)))));
+  var a = runReader(hashWith), b = runReader(hashWithout);
+  ok("PALLBEARER's real loadPatchFromHash accepts the link with provenance", a.ok === true, a.said);
+  ok('and says it was clean, in the same words as without it',
+     a.said === 'Loaded a shared patch from the link.' && a.said === b.said, a.said + ' vs ' + b.said);
+  ok('and loads exactly the patch it loads without it',
+     !!a.patch && JSON.stringify(a.patch) === JSON.stringify(b.patch));
+  ok('the provenance that arrived verifies against the patch that arrived', CR.verifyProvenance(o).ok === true &&
+     o.prov.patchHash === pv.patchHash, JSON.stringify(CR.verifyProvenance(o).reasons));
+  /* Prove the stub page can tell the difference, so the "clean" check above
+     is not vacuous: a provenance stuffed INSIDE the patch is dirty. */
+  var inside = JSON.parse(JSON.stringify(rep.slip.params)); inside.provenance = pv;
+  var dirty = runReader('#p=' + CR._b64urlEncode(JSON.stringify({ v: 1, p: inside })));
+  ok('and the check can fail: provenance inside the patch would be reported', /not clean/.test(dirty.said), dirty.said);
 })();
 
 // ===================================================================

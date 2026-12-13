@@ -277,6 +277,66 @@ if (decoded) {
 })();
 
 // ===================================================================
+// IV. PROVENANCE — carried, and invisible to NECROPHONE's real readers
+// ===================================================================
+sec("IV. Provenance rides with the slip, and NECROPHONE's real readers never see it");
+
+/* Added 2026-12-12 (CORONER_SEAM 3.4 item 4, CORONER's half). The slip now
+   carries `provenance`: on a link as `prov` beside `p`, in a pack as a
+   top-level key. NECROPHONE says out loud when a link carried something it
+   had to refuse, so the promise here is that it has nothing to say: its
+   SHIPPED `loadPatchFromHash` is run in a stub page with the provenance and
+   without, and must load the same patch with the same plain message. */
+(function () {
+  var NECRO_CORE = path.join(ROOT, 'necrophone_core.js');
+  if (!fs.existsSync(NECRO_CORE)) {
+    ok('necrophone_core.js is beside necrophone.html, as it always is', false, 'missing ' + NECRO_CORE);
+    return;
+  }
+  var NC = require(NECRO_CORE);
+  var names = ['b64urlDecode', 'unpackPatch', 'sievePatch', 'loadPatchFromHash'];
+  var srcs = names.map(lift);
+  ok("NECROPHONE's link reader was found", srcs.every(Boolean),
+     names.filter(function (n, i) { return !srcs[i]; }).join(','));
+  if (!srcs.every(Boolean)) return;
+
+  function runReader(hash) {
+    var applied = null, said = [];
+    var env = new Function('location', 'NECRO', 'applyPatch', 'grim', 'initAudio', 'send', 'loadSpecMask', 'loadSource',
+      'var currentScalaCents = null, currentScalaName = null;\n' + srcs.join('\n') +
+      '\nreturn loadPatchFromHash();');
+    var ok_ = env({ hash: hash }, NC, function (p) { applied = p; }, function (m) { said.push(m); },
+      function () { return { then: function () {} }; }, function () {}, function () {}, function () {});
+    return { ok: ok_, patch: applied, said: said.join(' | ') };
+  }
+
+  var slip = report.slip, pv = slip.provenance;
+  ok('the NECROPHONE slip carries provenance that verifies', !!pv && CR.verifyProvenance(slip).ok === true);
+  var withLink = CR.necrophoneLink(slip);
+  var bare = JSON.parse(JSON.stringify(slip)); delete bare.provenance;
+  var bareLink = CR.necrophoneLink(bare);
+  var a = runReader(withLink.slice(withLink.indexOf('#'))), b = runReader(bareLink.slice(bareLink.indexOf('#')));
+  ok("NECROPHONE's real loadPatchFromHash accepts the link with provenance", a.ok === true && !!a.patch);
+  ok('and refuses nothing and pulls nothing back into range',
+     a.said === 'loaded a shared sound from the link' && a.said === b.said, a.said + ' vs ' + b.said);
+  ok('and applies exactly the patch it applies without it', JSON.stringify(a.patch) === JSON.stringify(b.patch));
+  var inside = JSON.parse(JSON.stringify(slip.params)); inside.provenance = pv;
+  var dirty = runReader('#p=' + CR._b64urlEncode(JSON.stringify({ v: 1, p: inside })));
+  ok('and the check can fail: provenance inside the patch would be refused out loud', /refused 1 value/.test(dirty.said), dirty.said);
+
+  // ---- the pack ----
+  ok('the pack carries the provenance at the top level', !!pack.provenance &&
+     JSON.stringify(pack.provenance) === JSON.stringify(pv));
+  ok('and it verifies against the patch inside the pack',
+     CR.verifyProvenance({ params: pack.patches[0].params, provenance: pack.provenance }).ok === true);
+  var packBare = JSON.parse(JSON.stringify(pack)); delete packBare.provenance;
+  ok("NECROPHONE's real decodePack reads the pack exactly as it reads it without",
+     JSON.stringify(NECRO.decodePack(JSON.stringify(pack))) === JSON.stringify(NECRO.decodePack(JSON.stringify(packBare))));
+  var noProv = CR.necrophonePack(bare, { name: 'x' });
+  ok('and a slip with no provenance writes no provenance key at all', !('provenance' in JSON.parse(JSON.stringify(noProv))));
+})();
+
+// ===================================================================
 console.log('\n' + '='.repeat(66));
 console.log('CORONER pack gate — ' + pass + ' passed, ' + fail + ' failed, ' + (pass + fail) + ' checks');
 if (fail) { console.log('\nfailures:'); failures.forEach(function (f) { console.log('  · ' + f); }); }

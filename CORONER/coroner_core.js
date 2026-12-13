@@ -1859,13 +1859,17 @@ var CR = (function () {
     return b.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   }
 
-  function shareLink(params, baseUrl) {
-    return (baseUrl || '') + '#p=' + b64urlEncode(JSON.stringify({ v: 1, p: params }));
+  /* `prov` rides beside `p`, never inside it (see 6e). A slip with no
+     provenance writes exactly the link it always did. */
+  function shareLink(params, baseUrl, prov) {
+    var env = { v: 1, p: params };
+    if (prov) env.prov = prov;
+    return (baseUrl || '') + '#p=' + b64urlEncode(JSON.stringify(env));
   }
 
   function necrophoneLink(slip, baseUrl) {
     if (!slip || slip.target !== 'NECROPHONE') return null;
-    return shareLink(slip.params, baseUrl || 'necrophone.html');
+    return shareLink(slip.params, baseUrl || 'necrophone.html', slip.provenance);
   }
 
   /* PALLBEARER'S HALF OF THE PROMISE, kept at last.
@@ -1891,7 +1895,7 @@ var CR = (function () {
      out of `pallbearer.html` and round-trips a live slip through them. */
   function pallbearerLink(slip, baseUrl) {
     if (!slip || slip.target !== 'PALLBEARER') return null;
-    return shareLink(slip.params, baseUrl || 'PALLBEARER/pallbearer.html');
+    return shareLink(slip.params, baseUrl || 'PALLBEARER/pallbearer.html', slip.provenance);
   }
 
   /* One call that does not care which instrument won the fork. The test bed
@@ -2035,7 +2039,10 @@ var CR = (function () {
         900, ''),
       created: 0,
       patches: [patch],
-      corpses: []
+      corpses: [],
+      /* Top level, where decodePack does not look: it copies only the keys
+         it knows, so this survives in the FILE and never in NECROPHONE. */
+      provenance: slip.provenance || undefined
     };
   }
 
@@ -2346,6 +2353,239 @@ var CR = (function () {
   }
 
   // ==================================================================
+  // 6e. PROVENANCE — what produced this slip, written on the slip
+  // ==================================================================
+
+  /* CORONER_SEAM §3.4 item 4 (restated as §7.4 item 4): "Put provenance on
+     renders ... makes any bug report from CORONER reproducible instead of
+     anecdotal." The render half of that item is PALLBEARER's software and
+     is not written here. This is CORONER's half: every slip `autopsy`
+     emits now says exactly what produced it, so that
+
+       · the slip can be REPRODUCED — same input hash, same build, same
+         settings, same verdict engine: the same slip, byte for byte, because
+         this core reads no clock and no randomness;
+       · a render made FROM the slip can be TRACED back to it — `patchHash`
+         is a hash of the exact patch that was sent, defined below so a
+         render that one day carries `meta.patchHash` can be matched to it;
+       · a RECEIVER can VERIFY it — `verifyProvenance` recomputes the patch
+         hash from the patch that actually arrived.
+
+     DELIBERATELY NOT INSIDE THE PATCH. Both instruments' importers report
+     a key they do not know (PALLBEARER's sanitizeReport, NECROPHONE's
+     sieve), so provenance in `p` would turn every clean slip dirty. In a
+     link it rides beside `p` in the envelope as `prov`; both real readers
+     take `o.v` and `o.p` and ignore the rest, and the gates prove that
+     against their shipped code rather than this description of it.
+
+     DELIBERATELY NOT HERE:
+       · a file NAME. A link is shared, and a name is the user's. The file
+         is identified by its byte hash and size, which is what identifies
+         it anyway.
+       · a git commit. A page opened from a double-click cannot know one.
+         It records instead a hash of the core and NECROMATH sources it is
+         actually running — the embed is byte-identical to the source by
+         `coroner_sync --check`, so node and the browser agree — and null,
+         not a guess, where neither is readable.
+       · a timestamp. Determinism outranks it; see the header.
+       · any decision about the seam's shape (CORONER_SEAM §6). This records
+         what happened; it does not choose what crosses.
+
+     THE HASH is FNV-1a, 32-bit, the estate's baseline hash, written with
+     its name (`fnv1a32:` + 8 hex) so a stronger one can arrive later
+     without an old value being misread as a new one.
+       · bytes  — hashed as given.
+       · text   — UTF-8, CRLF folded to LF (the HTML parser folds it too).
+       · patch  — the text of canonicalJSON: object keys sorted, arrays in
+                  order, numbers as JSON.stringify writes them.
+       · samples— each channel in order, each sample as IEEE-754 binary64
+                  little-endian. Float32 input widens exactly. */
+  var CR_VERSION = '0.1';
+  var PROVENANCE_SCHEMA = 'coroner.provenance';
+  var PROVENANCE_VERSION = 1;
+  var HASH_RE = /^fnv1a32:[0-9a-f]{8}$/;
+
+  function Fnv() { this.h = 0x811c9dc5; }
+  Fnv.prototype.byte = function (b) {
+    var h = this.h ^ (b & 0xff);
+    this.h = (h + ((h << 1) + (h << 4) + (h << 7) + (h << 8) + (h << 24))) >>> 0;
+  };
+  Fnv.prototype.hex = function () { return 'fnv1a32:' + ('00000000' + this.h.toString(16)).slice(-8); };
+
+  function hashBytes(u8) {
+    var f = new Fnv();
+    for (var i = 0; i < u8.length; i++) f.byte(u8[i]);
+    return f.hex();
+  }
+
+  function utf8(s) {
+    if (typeof TextEncoder === 'function') return new TextEncoder().encode(s);
+    return new Uint8Array(Buffer.from(s, 'utf8'));
+  }
+
+  function hashText(s) { return hashBytes(utf8(String(s).replace(/\r\n/g, '\n'))); }
+
+  function canonicalJSON(v) {
+    if (v === null || typeof v !== 'object') {
+      var t = JSON.stringify(v);
+      return t === undefined ? 'null' : t;
+    }
+    if (Array.isArray(v) || ArrayBuffer.isView(v)) {
+      var a = [];
+      for (var i = 0; i < v.length; i++) a.push(canonicalJSON(v[i]));
+      return '[' + a.join(',') + ']';
+    }
+    var keys = Object.keys(v).filter(function (k) { return v[k] !== undefined; }).sort();
+    return '{' + keys.map(function (k) { return JSON.stringify(k) + ':' + canonicalJSON(v[k]); }).join(',') + '}';
+  }
+
+  function patchHash(params) { return params && typeof params === 'object' ? hashText(canonicalJSON(params)) : null; }
+
+  function channelsOf(input) {
+    if (!input) return [];
+    if (input.left && input.right) return [input.left, input.right];
+    if (Array.isArray(input) && input.length && input[0] && input[0].length !== undefined) return input;
+    return [input];
+  }
+
+  function hashSamples(input) {
+    var chans = channelsOf(input), f = new Fnv();
+    var dv = new DataView(new ArrayBuffer(8));
+    for (var c = 0; c < chans.length; c++) {
+      var ch = chans[c];
+      for (var i = 0; i < ch.length; i++) {
+        dv.setFloat64(0, +ch[i], true);
+        for (var b = 0; b < 8; b++) f.byte(dv.getUint8(b));
+      }
+    }
+    return f.hex();
+  }
+
+  /* The sources this core is running, hashed once. The browser reads the
+     embeds; node reads the files. The marker strings are assembled rather
+     than written out, because a literal end marker in this file would be
+     found by coroner_sync before the real one. */
+  var _buildHashes = null;
+  function buildHashes() {
+    if (_buildHashes) return _buildHashes;
+    var out = { core: null, necromath: null };
+    function fromEmbed(id, tag) {
+      if (typeof document === 'undefined' || !document.getElementById) return null;
+      var el = document.getElementById(id);
+      if (!el) return null;
+      var t = el.textContent.replace(/\r\n/g, '\n');
+      var s = '/* ' + tag + '-EMBED-START */\n', e = '\n/* ' + tag + '-EMBED-' + 'END */';
+      var si = t.indexOf(s), ei = t.lastIndexOf(e);
+      return (si < 0 || ei < si) ? null : hashText(t.slice(si + s.length, ei));
+    }
+    function fromFile(rel) {
+      try {
+        if (typeof require !== 'function' || typeof __dirname === 'undefined') return null;
+        var fs = require('fs'), p = require('path');
+        return hashText(fs.readFileSync(p.join.apply(p, [__dirname].concat(rel)), 'utf8'));
+      } catch (e) { return null; }
+    }
+    out.core = fromEmbed('core-src', 'CORE') || fromFile(['coroner_core.js']);
+    out.necromath = fromEmbed('nm-src', 'NM') || fromFile(['..', 'shared', 'necromath.js']);
+    _buildHashes = out;
+    return out;
+  }
+
+  /* A render's own provenance, when CORONER is handed one (CORONER_SEAM
+     shape C: "no provenance: no patch, no seed, no version travels with the
+     audio"). Copied through, never read: nothing in the verdict or the
+     route may depend on it, and the harness proves that. Untrusted, so
+     only flat scalars under plain names survive, capped. */
+  function sanitizeSource(src) {
+    if (!src || typeof src !== 'object' || Array.isArray(src)) return null;
+    var out = {}, n = 0;
+    Object.keys(src).sort().forEach(function (k) {
+      if (n >= 16 || !/^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(k)) return;
+      var v = src[k];
+      if (typeof v === 'number') { if (!isFinite(v)) return; }
+      else if (typeof v === 'string') v = v.replace(/[\u0000-\u001f\u007f]+/g, ' ').slice(0, 80);
+      else if (typeof v !== 'boolean') return;
+      out[k] = v; n++;
+    });
+    return n ? out : null;
+  }
+
+  function sanitizeFile(file) {
+    if (!file || typeof file !== 'object') return null;
+    var o = {};
+    if (typeof file.hash === 'string' && HASH_RE.test(file.hash)) o.hash = file.hash;
+    if (typeof file.size === 'number' && isFinite(file.size) && file.size >= 0) o.size = Math.floor(file.size);
+    return (o.hash || o.size !== undefined) ? o : null;
+  }
+
+  /* opts.file   — { hash, size } of the file's BYTES, computed by the caller
+                   with CR.hashBytes before decoding (decoding detaches the
+                   buffer). Never the name.
+     opts.source — a render's own meta, if the audio came from one. */
+  function makeProvenance(rep, input, sr, opts) {
+    opts = opts || {};
+    var N = opts.fftSize || 2048;
+    var b = buildHashes();
+    var p = {
+      schema: PROVENANCE_SCHEMA,
+      v: PROVENANCE_VERSION,
+      by: {
+        program: 'CORONER',
+        coreVersion: CR_VERSION,
+        featureVersion: FEATURE_VERSION,
+        verdictEngine: clipStr(rep.verdict && rep.verdict.engine, 40, 'unknown'),
+        coreHash: b.core,
+        necromathHash: b.necromath
+      },
+      input: {
+        samplesHash: hashSamples(input),
+        channels: channelsOf(input).length,
+        sr: rep.sr,
+        samples: rep.samples,
+        trimmed: !!rep.trimmed
+      },
+      settings: { fftSize: N, hop: opts.hop || (N >> 2), maxSeconds: san(opts.maxSeconds, 30) },
+      decision: {
+        klass: rep.slip.klass,
+        register: rep.slip.register,
+        confidence: rep.slip.confidence,
+        featuresHash: hashText(canonicalJSON(rep.vector))
+      },
+      target: rep.slip.target,
+      engine: rep.slip.engine,
+      patchHash: patchHash(rep.slip.params)
+    };
+    var file = sanitizeFile(opts.file);
+    if (file) p.input.file = file;
+    var source = sanitizeSource(opts.source);
+    if (source) p.source = source;
+    return p;
+  }
+
+  /* What a receiver can check without trusting the sender: that the
+     provenance is one this build can read, and that it describes THE PATCH
+     THAT ARRIVED. Accepts a slip ({params, provenance}) or a decoded link
+     envelope ({v, p, prov}). Returns { ok, present, reasons }. A missing
+     provenance is `present: false`, not a failure: a slip from route()
+     alone, or from before this existed, never claimed to have one. */
+  function verifyProvenance(o) {
+    var res = { ok: false, present: false, reasons: [] };
+    if (!o || typeof o !== 'object') { res.reasons.push('nothing to verify'); return res; }
+    var prov = o.provenance || o.prov, params = o.params || o.p;
+    if (!prov) { res.reasons.push('no provenance carried'); return res; }
+    res.present = true;
+    if (typeof prov !== 'object') { res.reasons.push('provenance is not an object'); return res; }
+    if (prov.schema !== PROVENANCE_SCHEMA) res.reasons.push('unknown schema ' + clipStr(prov.schema, 40, '(none)'));
+    if (prov.v !== PROVENANCE_VERSION) res.reasons.push('unknown provenance version ' + clipStr(prov.v, 12, '(none)'));
+    if (!params || typeof params !== 'object') res.reasons.push('no patch to check it against');
+    else if (typeof prov.patchHash !== 'string' || !HASH_RE.test(prov.patchHash)) res.reasons.push('patchHash missing or malformed');
+    else if (patchHash(params) !== prov.patchHash) res.reasons.push('the patch that arrived is not the patch the provenance describes');
+    if (o.target && prov.target && o.target !== prov.target) res.reasons.push('target disagrees');
+    res.ok = res.reasons.length === 0;
+    return res;
+  }
+
+  // ==================================================================
   // 7. THE WHOLE AUTOPSY
   // ==================================================================
 
@@ -2360,11 +2600,15 @@ var CR = (function () {
     rep.slip = route(rep.features, rep.verdict);
     rep.vector = featureVector(rep.features);
     rep.normalized = normalizedVector(rep.features);
+    /* Last, so it reads the finished report and nothing upstream can read
+       it. The verdict and the route are already decided by this line. */
+    rep.slip.provenance = makeProvenance(rep, input, sr, opts);
     return rep;
   }
 
   return {
-    VERSION: '0.1',
+    VERSION: CR_VERSION,
+    PROVENANCE_VERSION: PROVENANCE_VERSION,
     FEATURE_VERSION: FEATURE_VERSION,
     FEATURES: FEATURES,
     FEATURE_BY_ID: FEATURE_BY_ID,
@@ -2389,6 +2633,13 @@ var CR = (function () {
     necrophonePack: necrophonePack,
     compressCorpse: compressCorpse,
     detectRoot: detectRoot,
+
+    // provenance
+    verifyProvenance: verifyProvenance,
+    patchHash: patchHash,
+    hashBytes: hashBytes,
+    hashSamples: hashSamples,
+    canonicalJSON: canonicalJSON,
 
     // the lot
     autopsy: autopsy,

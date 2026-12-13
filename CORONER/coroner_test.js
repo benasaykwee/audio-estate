@@ -1553,6 +1553,167 @@ sec('XI. Determinism and robustness');
 })();
 
 // ===================================================================
+// XI-b. PROVENANCE — every slip says what produced it
+// ===================================================================
+sec('XI-b. Provenance — the slip says what produced it (CORONER_SEAM 3.4 item 4)');
+
+(function () {
+  var fs = require('fs'), path = require('path'), vm = require('vm');
+
+  /* An independent FNV-1a, so the core's hash is checked against the
+     published algorithm rather than against itself. Pinned to the
+     reference vectors first: '' and 'a'. */
+  function fnv(bytes) {
+    var h = 0x811c9dc5;
+    for (var i = 0; i < bytes.length; i++) { h ^= bytes[i]; h = Math.imul(h, 0x01000193) >>> 0; }
+    return 'fnv1a32:' + ('00000000' + h.toString(16)).slice(-8);
+  }
+  function fnvText(s) { return fnv(Buffer.from(String(s).replace(/\r\n/g, '\n'), 'utf8')); }
+  ok('the reference FNV-1a vectors hold for the reference hash', fnv([]) === 'fnv1a32:811c9dc5' &&
+     fnv(Buffer.from('a')) === 'fnv1a32:e40c292c');
+  ok("and the core's hashBytes agrees with them", CR.hashBytes(new Uint8Array(0)) === 'fnv1a32:811c9dc5' &&
+     CR.hashBytes(new Uint8Array([97])) === 'fnv1a32:e40c292c' &&
+     CR.hashBytes(Buffer.from('foobar')) === fnv(Buffer.from('foobar')));
+
+  var body = tone({ f0: 392, partials: 14, jitter: 0, noise: 0, dur: 2 });
+  var rep = CR.autopsy(body, SR);
+  var pv = rep.slip.provenance;
+  ok('an autopsy slip carries provenance', !!pv && pv.schema === 'coroner.provenance' && pv.v === 1);
+  ok('it names the build: core version, feature version and verdict engine',
+     pv.by.program === 'CORONER' && pv.by.coreVersion === CR.VERSION &&
+     pv.by.featureVersion === CR.FEATURE_VERSION && pv.by.verdictEngine === rep.verdict.engine);
+  ok('the core hash is the hash of coroner_core.js as it sits on disk',
+     pv.by.coreHash === fnvText(fs.readFileSync(path.join(__dirname, 'coroner_core.js'), 'utf8')),
+     pv.by.coreHash);
+  ok('and the NECROMATH hash is the hash of shared/necromath.js',
+     pv.by.necromathHash === fnvText(fs.readFileSync(path.join(__dirname, '..', 'shared', 'necromath.js'), 'utf8')),
+     pv.by.necromathHash);
+
+  /* The page has no file system; it reads the embeds. Run the core the way
+     the browser does — from coroner.html's own script elements, with no
+     require and no __dirname — and the build hashes must come out the same.
+     That is what makes a slip made in the browser traceable to a commit. */
+  (function () {
+    var html = fs.readFileSync(path.join(__dirname, 'coroner.html'), 'utf8');
+    function scriptText(id) {
+      var at = html.indexOf('<script id="' + id + '">');
+      var open = html.indexOf('>', at) + 1;
+      return html.slice(open, html.indexOf('</' + 'script>', open));
+    }
+    var nmText = scriptText('nm-src'), coreText = scriptText('core-src');
+    var els = { 'nm-src': { textContent: nmText }, 'core-src': { textContent: coreText } };
+    var sandbox = { document: { getElementById: function (id) { return els[id] || null; } },
+                    TextEncoder: TextEncoder, Float64Array: Float64Array };
+    vm.createContext(sandbox);
+    vm.runInContext(nmText + '\n' + coreText + '\nthis.CR = CR;', sandbox);
+    var brep = sandbox.CR.autopsy(body, SR);
+    ok('run from the page embeds, the core reports the same build hashes',
+       brep.slip.provenance.by.coreHash === pv.by.coreHash &&
+       brep.slip.provenance.by.necromathHash === pv.by.necromathHash,
+       brep.slip.provenance.by.coreHash + ' / ' + brep.slip.provenance.by.necromathHash);
+    ok('and the same provenance, field for field',
+       CR.canonicalJSON(brep.slip.provenance) === CR.canonicalJSON(pv));
+  })();
+
+  // ---- the input ----
+  var bytes = new Uint8Array(new Float64Array(body).buffer);
+  ok('the input hash is the samples as binary64, little-endian',
+     pv.input.samplesHash === fnv(bytes) && pv.input.samples === body.length && pv.input.sr === SR &&
+     pv.input.channels === 1 && pv.input.trimmed === false);
+  var nudged = Float64Array.from(body); nudged[1000] += 1e-9;
+  ok('one sample moved by a billionth changes the input hash',
+     CR.autopsy(nudged, SR).slip.provenance.input.samplesHash !== pv.input.samplesHash);
+  var f32 = Float32Array.from(body);
+  ok('Float32 input widens exactly, so it hashes as its own values do',
+     CR.hashSamples(f32) === CR.hashSamples(Float64Array.from(f32)));
+  var st = CR.autopsy({ left: body, right: nudged }, SR).slip.provenance;
+  ok('stereo hashes both channels in order, and says it had two',
+     st.input.channels === 2 && st.input.samplesHash === fnv(Buffer.concat([
+       Buffer.from(new Float64Array(body).buffer), Buffer.from(new Float64Array(nudged).buffer)])));
+
+  // ---- reproduction ----
+  ok('the same body twice gives the same provenance, byte for byte',
+     JSON.stringify(CR.autopsy(body, SR).slip.provenance) === JSON.stringify(pv));
+  ok('the settings that shaped the measurement are recorded, defaults resolved',
+     pv.settings.fftSize === 2048 && pv.settings.hop === 512 && pv.settings.maxSeconds === 30);
+  var big = CR.autopsy(body, SR, { fftSize: 4096, maxSeconds: 1 }).slip.provenance;
+  ok('and a changed setting is a changed record', big.settings.fftSize === 4096 && big.settings.hop === 1024 &&
+     big.settings.maxSeconds === 1 && big.input.trimmed === true);
+  ok('the decision that drove the route is recorded with a hash of the whole feature vector',
+     pv.decision.klass === rep.slip.klass && pv.decision.register === rep.slip.register &&
+     pv.decision.confidence === rep.slip.confidence && pv.target === rep.slip.target &&
+     pv.engine === rep.slip.engine && pv.decision.featuresHash === fnvText(CR.canonicalJSON(rep.vector)));
+
+  // ---- the patch hash ----
+  var canon = '{' + Object.keys(rep.slip.params).sort().map(function (k) {
+    return JSON.stringify(k) + ':' + JSON.stringify(rep.slip.params[k]);
+  }).join(',') + '}';
+  ok('patchHash is the hash of the patch with its keys sorted', pv.patchHash === fnvText(canon), pv.patchHash);
+  var shuffled = {}; Object.keys(rep.slip.params).reverse().forEach(function (k) { shuffled[k] = rep.slip.params[k]; });
+  ok('so key order cannot change it', CR.patchHash(shuffled) === pv.patchHash);
+  ok('a fresh slip verifies', CR.verifyProvenance(rep.slip).ok === true);
+  var tampered = JSON.parse(JSON.stringify(rep.slip));
+  var k0 = Object.keys(tampered.params).filter(function (k) { return typeof tampered.params[k] === 'number'; })[0];
+  tampered.params[k0] += 0.001;
+  var vt = CR.verifyProvenance(tampered);
+  ok('a patch edited after the fact does NOT verify, and says why', vt.ok === false && vt.present === true &&
+     /not the patch/.test(vt.reasons.join(' ')), vt.reasons.join('; '));
+  var future = JSON.parse(JSON.stringify(rep.slip)); future.provenance.v = 2;
+  ok('a provenance version this build does not know is refused, not half-read',
+     CR.verifyProvenance(future).ok === false);
+  var bare = CR.route(rep.features, rep.verdict);
+  var vb = CR.verifyProvenance(bare);
+  ok('a slip that never claimed provenance is "not present", not "forged"', vb.ok === false && vb.present === false);
+
+  // ---- it records; it does not steer ----
+  function withoutProv(slip) { var c = JSON.parse(JSON.stringify(slip)); delete c.provenance; return JSON.stringify(c); }
+  var steered = CR.autopsy(body, SR, {
+    file: { name: 'Private Diary Take 3.wav', size: 123456.7, hash: 'fnv1a32:0badf00d' },
+    source: { coreVersion: '0.3', patchHash: 'fnv1a32:12345678', seed: 7, note: 43, velocity: 0.8,
+              nested: { evil: 1 }, 'bad key': 1, fn: function () {}, inf: Infinity,
+              long: 'x'.repeat(500) + '\u0000' }
+  });
+  ok('a file and a render meta change NOTHING but the provenance',
+     withoutProv(steered.slip) === withoutProv(rep.slip) &&
+     JSON.stringify(steered.verdict) === JSON.stringify(rep.verdict));
+  var sp = steered.slip.provenance;
+  ok('the file is recorded by hash and size', sp.input.file && sp.input.file.hash === 'fnv1a32:0badf00d' &&
+     sp.input.file.size === 123456);
+  ok('and NEVER by name — a link is shared, a file name is the user\'s',
+     JSON.stringify(steered.slip).indexOf('Diary') < 0 && !('name' in sp.input.file));
+  ok('a malformed file hash is dropped rather than copied',
+     !CR.autopsy(body, SR, { file: { hash: '<b>x</b>' } }).slip.provenance.input.file);
+  ok("a render's meta is carried through, flat scalars only",
+     sp.source && sp.source.patchHash === 'fnv1a32:12345678' && sp.source.seed === 7 &&
+     sp.source.note === 43 && sp.source.velocity === 0.8 && sp.source.coreVersion === '0.3' &&
+     !('nested' in sp.source) && !('bad key' in sp.source) && !('fn' in sp.source) && !('inf' in sp.source));
+  ok('and capped and stripped of control characters', sp.source.long.length === 80 && sp.source.long.indexOf('\u0000') < 0);
+
+  // ---- the link: beside the patch, never inside it ----
+  function decode(link) {
+    var m = link.match(/[#&]p=([^&]+)/);
+    var s = m[1].replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '=';
+    return JSON.parse(Buffer.from(s, 'base64').toString('utf8'));
+  }
+  var o = decode(CR.necrophoneLink(rep.slip));
+  ok('the link carries the provenance beside the patch', o.v === 1 && !!o.prov &&
+     CR.canonicalJSON(o.prov) === CR.canonicalJSON(pv));
+  ok('and the patch inside it is exactly the slip\'s params, nothing added',
+     CR.canonicalJSON(o.p) === CR.canonicalJSON(rep.slip.params) && !('provenance' in o.p) && !('prov' in o.p));
+  ok('a receiver can verify the link it was handed', CR.verifyProvenance(o).ok === true);
+  var oldShape = 'necrophone.html#p=' + CR._b64urlEncode(JSON.stringify({ v: 1, p: bare.params }));
+  ok('a slip without provenance writes exactly the link it always did', CR.necrophoneLink(bare) === oldShape);
+
+  // ---- a replacement verdict engine is part of what produced the slip ----
+  CR.setVerdictEngine(function (f) {
+    var v = CR.ruleVerdict(f); v.engine = 'provenance-stub'; return v;
+  });
+  var swapped = CR.autopsy(body, SR).slip.provenance;
+  CR.setVerdictEngine(null);
+  ok('a swapped verdict engine is named in the provenance', swapped.by.verdictEngine === 'provenance-stub');
+})();
+
+// ===================================================================
 // XII. WHAT THIS HARNESS CANNOT SEE
 // ===================================================================
 sec('XII. What this harness cannot see (stated, not tested)');
